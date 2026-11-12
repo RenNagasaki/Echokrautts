@@ -620,8 +620,8 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
     { "id": "xtts", "name": "XTTS", "minVersion": "0.0.0.1" },
     { "id": "f5",   "name": "F5",   "minVersion": "0.0.0.1" },
     { "id": "moss", "name": "MOSS", "minVersion": "0.0.1.0" },
-    { "id": "qwen-0.6b", "name": "Qwen 0.6B", "description": "…", "minVersion": "0.0.1.9" },
-    { "id": "qwen-1.7b", "name": "Qwen 1.7B", "description": "…", "minVersion": "0.0.1.9" }
+    { "id": "qwen-0.6b", "name": "Qwen 0.6B", "description": "…", "minVersion": "0.0.2.0" },
+    { "id": "qwen-1.7b", "name": "Qwen 1.7B", "description": "…", "minVersion": "0.0.2.0" }
   ]
 }
 ```

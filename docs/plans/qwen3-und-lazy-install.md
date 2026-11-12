@@ -201,7 +201,7 @@ Bool-Felder in `_coerce` eintragen (sonst bleiben sie Strings). `_server_env` re
 
 - `engines.json` (Version **bleibt 1**): `qwen-0.6b` „Qwen 0.6B", `qwen-1.7b` „Qwen 1.7B", je mit
   englischer `description` (z. B. 1.7B: „Best voice match, needs an NVIDIA GPU with ~5 GB free VRAM
-  next to the game"), `minVersion` = nächster Release-Tag (**0.0.1.9**, vor dem Taggen prüfen).
+  next to the game"), `minVersion` = nächster Release-Tag (**0.0.2.0** — 0.0.1.9 ging am 2026-11-12 ohne Qwen raus).
 - Starter `start-qwen.bat`/`.sh` (0.6B; 1.7B per durchgereichtem `--tts-backend qwen-1.7b`) — oder
   zwei Paare, Offene Frage 5.
 - `tools/windows-test.sh` kennt `qwen-0.6b`/`qwen-1.7b`.

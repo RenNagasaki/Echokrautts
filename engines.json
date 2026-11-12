@@ -20,13 +20,13 @@
       "id": "qwen-0.6b",
       "name": "Qwen 0.6B",
       "description": "Closest match to the reference voice. Needs an NVIDIA graphics card (AMD with ROCm is experimental) and about 4 GB of free VRAM next to the game; keeps the GPU busy while it speaks.",
-      "minVersion": "0.0.1.9"
+      "minVersion": "0.0.2.0"
     },
     {
       "id": "qwen-1.7b",
       "name": "Qwen 1.7B",
       "description": "Like Qwen 0.6B but sounds better. For strong NVIDIA graphics cards with about 5 GB of free VRAM next to the game.",
-      "minVersion": "0.0.1.9"
+      "minVersion": "0.0.2.0"
     }
   ]
 }
