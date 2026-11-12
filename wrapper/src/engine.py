@@ -32,7 +32,7 @@ from typing import AsyncIterator, Callable, Iterator, Optional, Protocol, Union
 
 import numpy as np
 
-from . import audio_compat, ndjson, selftest
+from . import audio_compat, engines, ndjson, selftest
 from .asr import PcmTranscriber, whisper_transcribe
 from .config import Config
 from .gpu_detect import Detection
@@ -269,9 +269,10 @@ class F5TTSWorker:
 WorkerFactory = Callable[[int, str], WorkerProtocol]
 
 
-# Every backend this build can load. Kept next to the factory below so the two
-# cannot drift: the list IS what the factory dispatches on.
-KNOWN_BACKENDS = ("f5", "xtts", "moss")
+# Every backend this build can load — owned by `engines.py` (the one list the
+# bootstrap and the engines.json test read too). Re-exported here because this
+# is where callers have always imported it from.
+KNOWN_BACKENDS = engines.KNOWN_BACKENDS
 
 
 def _default_factory(config: Config) -> WorkerFactory:
@@ -287,11 +288,7 @@ def _default_factory(config: Config) -> WorkerFactory:
     # comes out, and `/health` keeps reporting the value that was asked for.
     # Failing at startup with the list of valid names costs one line and a
     # minute of someone's evening instead of an hour.
-    if config.tts_backend not in KNOWN_BACKENDS:
-        raise ValueError(
-            f"unknown tts_backend {config.tts_backend!r} — "
-            f"known backends: {', '.join(KNOWN_BACKENDS)}"
-        )
+    engines.spec_for(config.tts_backend)  # raises ValueError listing the valid names
 
     if config.tts_backend == "xtts":
         def make_xtts(worker_id: int, device: str) -> WorkerProtocol:

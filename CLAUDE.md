@@ -37,6 +37,9 @@ longer exists.)
   interfaces so the host reaches it with no config edit — set `api_key` or narrow to `127.0.0.1` to
   lock down). Bool ENV/CLI coercion is name-listed in `_coerce` (`asr_for_missing_ref_text`,
   `xtts_fp16`) — add new bool fields there or they stay strings.
+- `src/engines.py` — **die EINE Engine-Liste** (2026-11-12, Plan `docs/plans/qwen3-und-lazy-install.md`):
+  `EngineSpec(id, env, model_module, per_language)`, `KNOWN_BACKENDS` (von `engine.py` re-exportiert),
+  `spec_for()` lehnt Unbekanntes mit Namensliste ab. Daten ohne torch-Import (Bootstrap liest es).
 - `src/models.py` — F5 model resolution. `resolve_model(config, lang)` → `ResolvedModel(arch,
   ckpt_file, vocab_file)` via `hf_hub_download` (cached); `download_all(config)` for install;
   `python -m src.models` entry. Used by BOTH bootstrap (download) and engine (load) — single source
@@ -292,7 +295,9 @@ longer exists.)
   **MOSS PyTorch: NICHT unterstützt** — `NanoTTSService.synthesize_stream` verlangt einen existierenden
   Pfad. **Live (GPU) noch ungetestet.**
 - `src/asr.py` — `whisper_transcribe(audio, sr, lang)` für **`POST /asr-check`** (Audio rein, `{text,
-  seconds}` raus, nichts gespeichert, ≤ 30 s). Nutzt F5s Whisper-Pipeline mit `{"raw", "sampling_rate"}`
+  seconds}` raus, nichts gespeichert, ≤ 30 s). Nutzt F5s Whisper-Pipeline mit `{"raw", "sampling_rate"}`,
+  **wenn f5-tts installiert ist** (eine Whisper im VRAM), sonst eine eigene `transformers`-Pipeline mit
+  gleichem Modell/Argumenten (Lazy-Install: unter XTTS/MOSS/Qwen fehlt f5-tts, 2026-11-12)
   — NIE `F5TTSWorker.transcribe` (geht über die Temp-WAV). In der Engine injizierbar (`asr=`), im
   Server per `asyncio.Lock` serialisiert (Pipeline ist global, nicht threadsicher; asyncio statt
   Thread-Lock, damit Wartende keine Executor-Threads der TTS-Worker blockieren), 503 ab `max_queue`.
