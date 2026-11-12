@@ -34,13 +34,19 @@ from pathlib import Path
 WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
-from src import gpu_detect, instance, ndjson, procutil  # noqa: E402
+from src import engines, gpu_detect, instance, ndjson, procutil  # noqa: E402
 from src.config import load_config  # noqa: E402
 
 TOTAL_STEPS = 6
 STATE_DIR = WRAPPER_ROOT / ".state"
 UV_DIR = WRAPPER_ROOT / ".uv"
 VENV_DIR = WRAPPER_ROOT / ".venv"
+
+
+def _env_dir(group: str = engines.CLASSIC_GROUP) -> Path:
+    """The venv of a group. ``classic`` keeps the historical ``.venv`` so every
+    existing install stays valid; any other group gets ``.venv-<group>``."""
+    return VENV_DIR if group == engines.CLASSIC_GROUP else WRAPPER_ROOT / f".venv-{group}"
 
 UV_RELEASE = "https://github.com/astral-sh/uv/releases/latest/download"
 UV_ASSETS = {
@@ -172,7 +178,8 @@ def _stop_stale_processes(wait: float = 10.0) -> None:
     """
     try:
         pids = instance.stale_processes(
-            instance.list_processes(), [VENV_DIR, UV_DIR], os.getpid()
+            instance.list_processes(),
+            [*(_env_dir(g) for g in engines.GROUPS), UV_DIR], os.getpid()
         )
         if not pids:
             return
@@ -206,42 +213,91 @@ def _clear_done(name: str) -> None:
     _marker(name).unlink(missing_ok=True)
 
 
-def _existing_venv_problem(config, torch_version: str) -> tuple[str | None, bool]:
-    """(what is wrong with the installed venv, can it be repaired in place?).
+def _deps_marker(group: str) -> str:
+    """venv of ``group`` built and its foundation (torch, transformers) verified."""
+    return f"deps-{group}"
 
-    Returns ``(None, False)`` when it is fine. The second flag is the important
-    part and was learned from a real upgrade: a venv whose **torch** is wrong has
-    to be rebuilt, but one that merely LACKS AN ENGINE does not — installing the
-    missing package costs a few megabytes where a rebuild costs a multi-gigabyte
-    torch download, and it does not have to delete a directory that a
-    just-stopped server may still hold open.
 
-    Never raises: every failure mode here means "fix it", so a surprise from the
-    probe itself must not abort the bootstrap that would have done the fixing.
+def _engine_marker(engine_id: str) -> str:
+    """Engine package installed into its group's venv and verified importable."""
+    return f"engine-{engine_id}"
+
+
+def _model_marker(spec: "engines.EngineSpec", language: str) -> str:
+    """Weights on disk — per language for engines with one model per language."""
+    return f"model-{spec.id}-{language}" if spec.per_language else f"model-{spec.id}"
+
+
+def _clear_model_markers(spec: "engines.EngineSpec") -> None:
+    if spec.per_language:
+        for marker in STATE_DIR.glob(f"model-{spec.id}-*.done"):
+            marker.unlink(missing_ok=True)
+    else:
+        _clear_done(_model_marker(spec, ""))
+
+
+def _migrate_legacy_markers(config) -> None:
+    """Translate the markers of the install-everything era (before 2026-11-12).
+
+    ``deps.done`` meant "the one venv holds every engine", ``model.done`` "every
+    engine's weights and every F5 language are on disk". Both are rewritten into
+    the per-group/per-engine markers they imply, so an existing install neither
+    rebuilds nor re-downloads. They are only evidence of a FINISHED install, as
+    always: ``step_deps`` still verifies every engine it now believes installed,
+    and repairs (and re-checks the weights of) whichever does not import — which
+    covers an old install from before an engine existed.
     """
-    py = _venv_python()
+    classic = engines.engines_in(engines.CLASSIC_GROUP)
+    if _is_done("deps"):
+        _mark_done(_deps_marker(engines.CLASSIC_GROUP))
+        for spec in classic:
+            _mark_done(_engine_marker(spec.id))
+        _clear_done("deps")
+    if _is_done("model"):
+        for spec in classic:
+            if spec.per_language:
+                for language in config.languages:
+                    _mark_done(_model_marker(spec, language))
+            else:
+                _mark_done(_model_marker(spec, ""))
+        _clear_done("model")
+
+
+def _foundation_problem(group: str, config, torch_version: str) -> str | None:
+    """What is wrong with the venv of ``group`` itself, or None.
+
+    The foundation is what no engine install can fix — a wrong torch (or one
+    that drags FFmpeg back in via torchcodec), a transformers outside the
+    group's pin. Such a venv has to be rebuilt. Never raises: every failure here
+    means "fix it", and a surprise from the probe must not abort the bootstrap
+    that would have done the fixing.
+    """
+    py = _venv_python(group)
     if not py.exists():
-        return "venv fehlt", False
+        return "venv fehlt"
+    return _problem_of(_verify_foundation, str(py), config, torch_version)
+
+
+def _engine_problem(engine_id: str, py: str, config) -> str | None:
+    """What is wrong with one installed engine, or None. Never raises.
+
+    A missing or broken engine is repaired IN PLACE — installing a package costs
+    megabytes where a rebuild costs a multi-gigabyte torch download and has to
+    delete a directory a just-stopped server may still hold open (the first
+    0.0.1.0 upgrade died exactly there).
+    """
+    return _problem_of(ENGINE_VERIFIERS[engine_id], py, config)
+
+
+def _problem_of(check, *args) -> str | None:
+    """Run a raising ``_verify_*`` check and turn its failure into a short reason."""
     try:
-        # The foundation. Wrong torch (or a torchcodec that drags FFmpeg back in)
-        # cannot be patched over — that venv has to go.
-        _verify_torch(str(py), config, expected_version=torch_version)
-        _verify_transformers(str(py))
+        check(*args)
     except FatalError as exc:
-        return str(exc).split(".")[0], False
+        return str(exc).split(".")[0]
     except OSError as exc:  # venv present but unusable (permissions, half-deleted)
-        return f"venv nicht ausführbar: {exc}", False
-    try:
-        # The engines. Missing or broken ones are re-installable in place; this
-        # is the ordinary "upgraded to a version that added an engine" case.
-        _verify_f5(str(py))
-        _verify_moss(str(py), config)
-        _verify_moss_onnx(str(py), config)
-    except FatalError as exc:
-        return str(exc).split(".")[0], True
-    except OSError as exc:
-        return f"venv nicht ausführbar: {exc}", False
-    return None, False
+        return f"venv nicht ausführbar: {exc}"
+    return None
 
 
 def _mark_done(name: str) -> None:
@@ -283,10 +339,11 @@ def _uv_path() -> Path:
     return UV_DIR / exe
 
 
-def _venv_python() -> Path:
+def _venv_python(group: str = engines.CLASSIC_GROUP) -> Path:
+    venv = _env_dir(group)
     if _platform_key() == "win":
-        return VENV_DIR / "Scripts" / "python.exe"
-    return VENV_DIR / "bin" / "python"
+        return venv / "Scripts" / "python.exe"
+    return venv / "bin" / "python"
 
 
 def _run_uv(args: list[str], index: int, step: str) -> None:
@@ -371,7 +428,9 @@ def step_detect(config) -> gpu_detect.Detection:
     return det
 
 
-def _create_venv(python_version: str, index: int, step: str, attempts: int = 8) -> None:
+def _create_venv(
+    python_version: str, index: int, step: str, attempts: int = 8, target: Path = VENV_DIR
+) -> None:
     r"""Create (or replace) the venv, tolerating a directory Windows still holds.
 
     ``--clear`` replaces any pre-existing venv — e.g. one an earlier ``uv run``
@@ -397,7 +456,7 @@ def _create_venv(python_version: str, index: int, step: str, attempts: int = 8) 
     delay = 2.0
     for attempt in range(1, attempts + 1):
         try:
-            _run_uv(["venv", str(VENV_DIR), "--clear", "--python", python_version], index, step)
+            _run_uv(["venv", str(target), "--clear", "--python", python_version], index, step)
             return
         except FatalError as exc:
             locked = "os error 5" in str(exc) or "Zugriff verweigert" in str(exc)                 or "Access is denied" in str(exc) or "being used by another process" in str(exc)
@@ -427,13 +486,14 @@ def _create_venv(python_version: str, index: int, step: str, attempts: int = 8) 
             delay *= 1.5
 
 
-def _install_engines(config, det, py: str, index: int, step: str) -> None:
-    """Install torch + every engine into an EXISTING venv.
+def _install_engines(config, det, py: str, engine_ids: list[str], index: int, step: str) -> None:
+    """Install torch + the given engines into an EXISTING venv.
 
-    Split out so the fresh install and the in-place repair run the SAME steps
-    in the same order — the order is load-bearing (engines before the torch
-    re-pin), and a second copy of it would drift the first time somebody
-    touched one of them.
+    One sequence for the fresh install AND the in-place addition of an engine —
+    the order is load-bearing (engines before the torch re-pin), and a second
+    copy of it would drift the first time somebody touched one of them. Only the
+    engines asked for are installed (lazy install, 2026-11-12): a switch to
+    another engine is a restart that installs that one.
     """
     torch_version = det.torch_version or config.torch_version
     torch_pin = f"torch=={torch_version}"
@@ -462,37 +522,28 @@ def _install_engines(config, det, py: str, index: int, step: str) -> None:
 
     install_torch(10)
 
-    # Install ALL engines so the active one is chosen at start (--tts-backend),
-    # never re-installed on switch: the wrapper project (→ f5-tts + fastapi etc.)
-    # AND the maintained coqui-tts fork (→ XTTS-v2), in a SINGLE uv resolution so
-    # uv finds one mutually-compatible dependency set (or fails loudly) rather
-    # than two sequential installs stomping each other's shared deps.
-    # The transformers constraint is part of the SAME resolution so uv picks a
-    # transformers that BOTH engines accept (XTTS needs a <5 build for
-    # `isin_mps_friendly`; coqui-tts's own `>=4.57` has no upper bound and would
-    # otherwise drag in a 5.x that crashes XTTS at model-load).
-    ndjson.progress(index, TOTAL_STEPS, step, "Installiere Engine-Abhängigkeiten (F5 + XTTS) …", percent=50)
-    # The datasets floor rides along in the SAME resolution for the same reason
-    # as the transformers pin: f5-tts leaves `datasets` unconstrained, and a
-    # pre-2.16 pick installs fine and then dies on `import f5_tts.api` with a
-    # pyarrow AttributeError (see config.datasets_constraint).
+    # The wrapper itself (fastapi, uvicorn, soundfile, …) plus transformers inside
+    # the group's pin. transformers is installed explicitly, not left to an
+    # engine: MOSS needs it but does not declare it (installed --no-deps), and
+    # /asr-check needs it under every engine. The pin rides along with EVERY
+    # engine install below, so a later addition cannot move it either.
+    ndjson.progress(index, TOTAL_STEPS, step, "Installiere Wrapper-Abhängigkeiten …", percent=30)
     _run_uv(
-        ["pip", "install", "--python", py,
-         str(WRAPPER_ROOT), "coqui-tts",
-         config.transformers_constraint, config.datasets_constraint],
+        ["pip", "install", "--python", py, str(WRAPPER_ROOT), config.transformers_constraint],
         index, step,
     )
 
-    # MOSS goes in BEFORE the re-pin below, on purpose: it declares
-    # `torch==2.7.0` itself and its curated deps can move torch, and the re-pin
-    # is what puts it back. Installed after, any drift would survive.
-    _install_moss(config, py, index, step)
+    # Every engine goes in BEFORE the re-pin below, on purpose: their deps can
+    # move torch (MOSS declares torch==2.7.0, f5-tts drags torchcodec), and the
+    # re-pin is what puts it back. Installed after, any drift would survive.
+    for engine_id in engine_ids:
+        name = engines.spec_for(engine_id).name
+        ndjson.progress(index, TOTAL_STEPS, step, f"Installiere {name} …", percent=50)
+        ENGINE_INSTALLERS[engine_id](config, py, index, step)
 
-    # The project deps (f5-tts, or coqui-tts for XTTS) can win the torch
-    # resolution and pull a build that re-introduces the FFmpeg requirement via
-    # `torchcodec` (unused — audio loads via torchaudio.load → soundfile on the
-    # pinned 2.7.x). Re-pin torch to undo any bump from the deps install, then
-    # drop the unused torchcodec.
+    # Re-pin torch to undo any bump from the engine install, then drop the
+    # unused torchcodec (audio loads via torchaudio.load → soundfile on the
+    # pinned 2.7.x; torchcodec would re-introduce the FFmpeg requirement).
     install_torch(75)
     ndjson.progress(index, TOTAL_STEPS, step, "Entferne ungenutztes torchcodec …", percent=85)
     procutil.run([str(_uv_path()), "pip", "uninstall", "--python", py, "torchcodec"])
@@ -513,70 +564,117 @@ def _install_engines(config, det, py: str, index: int, step: str) -> None:
             index, step,
         )
 
-    # Verify BEFORE marking done: the project install (f5-tts) can win the torch
-    # resolution and leave behind a PyPI CPU build + torchcodec, which loads fine
-    # at startup but crashes on the first ``torchaudio.load`` (→ "Could not load
-    # libtorchcodec"). If that slipped past the re-pin/uninstall, fail loudly so
-    # ``deps.done`` is NOT written and the next run rebuilds — never freeze a
-    # broken venv behind the marker (SPEC §3 idempotency must not cache garbage).
+
+def _install_f5(config, py: str, index: int, step: str) -> None:
+    # The datasets floor rides along in the SAME resolution as the transformers
+    # pin: f5-tts leaves `datasets` unconstrained, and a pre-2.16 pick installs
+    # fine and then dies on `import f5_tts.api` with a pyarrow AttributeError
+    # (see config.datasets_constraint).
+    _run_uv(
+        ["pip", "install", "--python", py, "f5-tts",
+         config.transformers_constraint, config.datasets_constraint],
+        index, step,
+    )
+
+
+def _install_xtts(config, py: str, index: int, step: str) -> None:
+    # The maintained coqui-tts fork. Its own `transformers>=4.57` has no upper
+    # bound and would pull a 5.x that crashes XTTS at model-load
+    # (`isin_mps_friendly`), hence the pin in the same resolution. `six` is
+    # imported by coqui (TTS/tts/utils/text/punctuation.py) but not declared —
+    # it used to arrive through f5-tts, so an XTTS-only venv lacked it (found by
+    # the Windows install test, 2026-11-12).
+    _run_uv(
+        ["pip", "install", "--python", py, "coqui-tts", "six", config.transformers_constraint],
+        index, step,
+    )
 
 
 def step_deps(config, det: gpu_detect.Detection) -> None:
+    """Make sure the ACTIVE engine is installed and works — and nothing more.
+
+    Per venv group a marker for the venv (foundation) and per engine one for the
+    package. Every run re-verifies what the markers claim (a marker means an
+    install finished, not that it still works): a broken foundation rebuilds the
+    venv, a broken or missing engine is (re)installed in place.
+    """
     index, step = 4, "deps"
+    spec = engines.spec_for(config.tts_backend)
+    group = spec.group
     torch_version = det.torch_version or config.torch_version
-    if _is_done(step):
-        problem, repairable = _existing_venv_problem(config, torch_version)
-        if problem is None:
+    py = str(_venv_python(group))
+    group_engines = [s.id for s in engines.engines_in(group)]
+
+    has_marker = _is_done(_deps_marker(group))
+    # Without the marker the venv may still be there with a sound foundation —
+    # typically a first install whose ENGINE step failed. Rebuilding it would
+    # re-download torch and, on Windows, collide with whatever still holds
+    # `.venv\Scripts` (live, 2026-11-12: the retry after a failed XTTS install
+    # died with os error 5 after a minute of waiting). So: reuse it.
+    problem = (
+        _foundation_problem(group, config, torch_version)
+        if has_marker or _venv_python(group).exists()
+        else "venv fehlt"
+    )
+    if problem is None:
+        installed = [e for e in group_engines if _is_done(_engine_marker(e))]
+        todo = [e for e in installed if _engine_problem(e, py, config)]
+        if spec.id not in installed:
+            todo.append(spec.id)
+        if not todo and has_marker:
             ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten vorhanden", skipped=True)
             return
-        if repairable:
-            # The ordinary upgrade: this version added an engine the installed
-            # venv does not have. Its torch is verified good, so the engines are
-            # simply installed into it. Rebuilding here would cost a
-            # multi-gigabyte torch download AND require deleting a directory a
-            # just-stopped server can still be holding open — which is exactly
-            # how the first 0.0.1.0 upgrade failed, with "Zugriff verweigert" on
-            # .venv\Scripts.
-            ndjson.log(f"Installation wird ergänzt ({problem})")
-            _install_engines(config, det, str(_venv_python()), index, step)
-            _verify_venv(str(_venv_python()), config, torch_version)
-            # An engine was just added, so ITS weights cannot be on disk — and
-            # `model.done` is still set from the older install, which would make
-            # step 5 skip and the server then start an engine with no model.
-            # That is exactly how the first repaired upgrade failed: the package
-            # was there, the weights were not, and transformers reinterpreted the
-            # missing local path as a HuggingFace repo id ("Repo id must use
-            # alphanumeric chars ... 'C:\...\models\moss_tts_nano'"). Every
-            # download step is idempotent, so re-running them costs a few HTTP
-            # checks for what is already there.
-            if _is_done("model"):
-                ndjson.log("Modelle werden erneut geprüft (neue Engine hinzugekommen)")
-                _clear_done("model")
-            _mark_done(step)
-            ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten ergänzt", done=True)
-            return
+        names = ", ".join(engines.spec_for(e).name for e in todo)
+        ndjson.log(f"Installation wird ergänzt ({names})")
+        _install_engines(config, det, py, todo, index, step)
+        # Everything this venv claims to hold, not just what was added: a
+        # new engine's resolution can move a package an older one needed.
+        _verify_group(py, config, torch_version, sorted(set(installed) | set(todo)))
+        _mark_done(_deps_marker(group))
+        _mark_engines_installed(todo)
+        ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten ergänzt", done=True)
+        return
+    if has_marker:
         # The foundation itself is wrong (torch), which no amount of installing
-        # fixes. Leaving the marker would hand the broken venv to the model step,
+        # fixes. Leaving the markers would hand the broken venv to the model step,
         # which then fails somewhere that explains nothing.
         ndjson.log(
             f"Vorhandene Installation unbrauchbar ({problem}) — wird neu gebaut",
             level="warning",
         )
-        _clear_done(step)
+        _clear_done(_deps_marker(group))
+        for engine_id in group_engines:
+            _clear_done(_engine_marker(engine_id))
+
     ndjson.progress(index, TOTAL_STEPS, step, "Erstelle venv …")
     # A backend may demand its own interpreter: AMD's native-Windows ROCm wheels
     # are cp312-only, while everything else runs on the configured 3.11. uv
     # fetches a missing Python itself, so this needs no extra step.
     python_version = det.python_version or config.python_version
-    _create_venv(python_version, index, step)
-
-    py = str(_venv_python())
-    _install_engines(config, det, py, index, step)
-
-    _verify_venv(py, config, torch_version)
-
-    _mark_done(step)
+    _create_venv(python_version, index, step, target=_env_dir(group))
+    _install_engines(config, det, py, [spec.id], index, step)
+    # Verify BEFORE marking done: an engine's resolution can leave a PyPI CPU
+    # torch + torchcodec behind, which loads fine and crashes on the first
+    # ``torchaudio.load``. Fail loudly so no marker caches a broken venv.
+    _verify_group(py, config, torch_version, [spec.id])
+    _mark_done(_deps_marker(group))
+    _mark_engines_installed([spec.id])
     ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten installiert", done=True)
+
+
+def _mark_engines_installed(engine_ids: list[str]) -> None:
+    """Set the engine markers — and drop their model markers.
+
+    A (re)installed engine may be one whose weights were never downloaded: an
+    install from before the engine existed carries a ``model.done`` that the
+    legacy migration turned into "weights present" for it. Re-running its
+    download is idempotent and costs a few HTTP checks for what is there; not
+    re-running it once started a server with no model ("Repo id must use
+    alphanumeric chars … models\\moss_tts_nano").
+    """
+    for engine_id in engine_ids:
+        _mark_done(_engine_marker(engine_id))
+        _clear_model_markers(engines.spec_for(engine_id))
 
 
 def _install_moss(config, py: str, index: int, step: str) -> None:
@@ -618,7 +716,7 @@ def _install_moss(config, py: str, index: int, step: str) -> None:
 
 
 def _verify_moss(py: str, config) -> None:
-    """Assert the MOSS runtime imports — before ``deps.done`` is written.
+    """Assert the MOSS runtime imports — before any marker is written.
 
     Because the install is ``--no-deps``, a missing package does not fail the
     install; it fails the first time somebody selects the backend, long after the
@@ -635,7 +733,7 @@ def _verify_moss(py: str, config) -> None:
         raise FatalError(
             "moss verification failed: " + " | ".join(tail) + ". "
             "Check config.moss_install (it installs --no-deps on purpose); "
-            "delete .venv and .state/deps.done and rerun."
+            "delete .venv and .state/deps-classic.done and rerun."
         )
 
 
@@ -668,27 +766,40 @@ def _verify_moss_onnx(py: str, config) -> None:
         )
 
 
-def _verify_venv(py: str, config, torch_version: str) -> None:
-    """Run every install assertion against an existing venv.
-
-    Called twice, and the second call is the point: once before ``deps.done`` is
-    written (a bad fresh resolve must not be cached), and once when that marker
-    already exists, because a marker is only ever evidence that an install
-    *finished* — not that it still works. A venv can rot after the fact: a hand
-    patch, a shared/relocated install, or simply an older wrapper whose install
-    steps predate a fix. Re-checking costs a few imports; skipping it means the
-    bootstrap steps straight over the broken part and the failure resurfaces
-    later inside model download or first inference, where nothing points back
-    here.
-    """
+def _verify_foundation(py: str, config, torch_version: str) -> None:
+    """The group-wide assertions: pinned torch without torchcodec, transformers
+    inside the classic pin (XTTS's ``isin_mps_friendly`` is the canary)."""
     _verify_torch(py, config, expected_version=torch_version)
     _verify_transformers(py)
-    _verify_f5(py)
+
+
+def _verify_group(py: str, config, torch_version: str, engine_ids: list[str]) -> None:
+    """Every install assertion for a venv and the engines it holds — raises.
+
+    Runs before any marker is written, so a bad resolve is never cached.
+    """
+    _verify_foundation(py, config, torch_version)
+    for engine_id in engine_ids:
+        ENGINE_VERIFIERS[engine_id](py, config)
+
+
+def _verify_xtts(py: str, config) -> None:
+    """Assert coqui's XTTS model code imports (what the worker loads first)."""
+    proc = procutil.run([py, "-c", "from TTS.tts.models.xtts import Xtts"])
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
+        raise FatalError(
+            "xtts verification failed: " + " | ".join(tail) + ". "
+            "Wird beim naechsten Start nachinstalliert."
+        )
+
+
+def _verify_moss_all(py: str, config) -> None:
     _verify_moss(py, config)
     _verify_moss_onnx(py, config)
 
 
-def _verify_f5(py: str) -> None:
+def _verify_f5(py: str, config=None) -> None:
     """Assert the F5 engine imports — the resolution has more ways to rot than torch.
 
     Reported live: an old ``datasets`` (pre-2.16) subclasses
@@ -704,7 +815,7 @@ def _verify_f5(py: str) -> None:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
         raise FatalError(
             "f5-tts verification failed: " + " | ".join(tail) + ". "
-            "Delete .venv and .state/deps.done and rerun."
+            "Delete .venv and .state/deps-classic.done and rerun."
         )
 
 
@@ -737,7 +848,7 @@ def _verify_torch(py: str, config, expected_version: str | None = None) -> None:
             f"torch verification failed: installed={info!r}; "
             f"expected torch=={expected} and no torchcodec. "
             "The project install re-introduced an incompatible torch/torchcodec; "
-            "delete .venv and .state/deps.done and rerun."
+            "delete .venv and .state/deps-classic.done and rerun."
         )
 
 
@@ -746,7 +857,7 @@ def _verify_transformers(py: str) -> None:
 
     coqui-tts imports ``transformers.pytorch_utils.isin_mps_friendly``, removed in
     transformers 5.x. If the resolve slipped a 5.x past the pin, XTTS would import
-    fine but crash at model-load — so fail HERE (before deps.done) so the next run
+    fine but crash at model-load — so fail HERE (before any marker) so the next run
     rebuilds instead of freezing a venv that only breaks when you pick the XTTS
     backend (SPEC §3 idempotency must not cache a half-broken venv)."""
     proc = procutil.run([py, "-c", "from transformers.pytorch_utils import isin_mps_friendly"])
@@ -755,8 +866,15 @@ def _verify_transformers(py: str) -> None:
             "transformers verification failed: XTTS requires "
             "transformers.pytorch_utils.isin_mps_friendly (removed in transformers "
             "5.x). Constrain transformers<5 (config.transformers_constraint); "
-            "delete .venv and .state/deps.done and rerun."
+            "delete .venv and .state/deps-classic.done and rerun."
         )
+
+
+# Per engine: how it is installed into its group's venv, and how that install
+# is proven to work. Keys must be exactly ``engines.KNOWN_BACKENDS`` (a test
+# holds them to it).
+ENGINE_INSTALLERS = {"f5": _install_f5, "xtts": _install_xtts, "moss": _install_moss}
+ENGINE_VERIFIERS = {"f5": _verify_f5, "xtts": _verify_xtts, "moss": _verify_moss_all}
 
 
 def _popen_forward(cmd: list[str], env: dict) -> int:
@@ -795,47 +913,47 @@ def _popen_forward(cmd: list[str], env: dict) -> int:
 
 
 def step_model(config) -> None:
+    """Download the weights of the ACTIVE engine (F5: of the active language).
+
+    The engine is chosen at start, and a switch is a restart that downloads the
+    next one (lazy install, 2026-11-12) — the install-everything era cost
+    ~12 GB of weights per installation, whatever engine was used.
+    """
     index, step = 5, "model"
-    if _is_done(step):
+    spec = engines.spec_for(config.tts_backend)
+    marker = _model_marker(spec, config.language)
+    if _is_done(marker):
         ndjson.progress(index, TOTAL_STEPS, step, "Sprachmodelle vorhanden", skipped=True)
         return
-    # Download the weights for ALL engines (chosen at start, not install):
-    #   F5   → every language's checkpoint (en/de/fr/ja), SPEC §14.3.
-    #   XTTS → the one multilingual XTTS-v2 model.
-    #   MOSS → the tiny multilingual model + its separate audio tokenizer.
+    py = str(_venv_python(spec.group))
     env = _server_env(config)
     # Let the download sub-processes emit their per-file progress bars onto THIS
     # same "Step 5/6 · model" bar (src.progress.ModelProgress reads these).
     env["F5W_STEP_INDEX"] = str(index)
     env["F5W_STEP_TOTAL"] = str(TOTAL_STEPS)
-    ndjson.progress(index, TOTAL_STEPS, step, "Lade F5-Sprachmodelle …", percent=0)
-    rc = _popen_forward([str(_venv_python()), "-m", "src.models"], env)
-    if rc != 0:
-        raise FatalError("F5-Modell-Download fehlgeschlagen (siehe stderr/Log)")
-    ndjson.progress(index, TOTAL_STEPS, step, "Lade XTTS-v2-Modell …", percent=50)
-    rc = _popen_forward([str(_venv_python()), "-m", "src.xtts_backend"], env)
-    if rc != 0:
-        raise FatalError("XTTS-Modell-Download fehlgeschlagen (siehe stderr/Log)")
-    ndjson.progress(index, TOTAL_STEPS, step, "Lade MOSS-TTS-Nano-Modell …", percent=70)
-    rc = _popen_forward([str(_venv_python()), "-m", "src.moss_backend"], env)
-    if rc != 0:
-        raise FatalError("MOSS-Modell-Download fehlgeschlagen (siehe stderr/Log)")
-    # The exported graphs for MOSS's faster runtime. NOT fatal: `_default_factory`
-    # falls back to the PyTorch runtime (same model, slower) and says so, and a
-    # 763 MB download failing must not cost a user an otherwise working install.
-    ndjson.progress(index, TOTAL_STEPS, step, "Lade MOSS-ONNX-Modell …", percent=80)
-    if _popen_forward([str(_venv_python()), "-m", "src.moss_onnx_backend"], env) != 0:
-        ndjson.log(
-            "MOSS-ONNX-Download fehlgeschlagen — MOSS läuft auf PyTorch weiter (langsamer)",
-            level="warning",
-        )
+    ndjson.progress(index, TOTAL_STEPS, step, f"Lade {spec.name}-Modell …", percent=0)
+    cmd = [py, "-m", spec.model_module]
+    if spec.per_language:
+        cmd.append("--active-language")
+    if _popen_forward(cmd, env) != 0:
+        raise FatalError(f"{spec.name}-Modell-Download fehlgeschlagen (siehe stderr/Log)")
+    # NOT fatal (MOSS's ONNX graphs): the engine falls back to its slower
+    # runtime and says so, and a failed optional download must not cost a user
+    # an otherwise working install.
+    for module in spec.optional_model_modules:
+        ndjson.progress(index, TOTAL_STEPS, step, f"Lade Zusatzmodell ({module}) …", percent=80)
+        if _popen_forward([py, "-m", module], env) != 0:
+            ndjson.log(
+                f"Zusatz-Download {module} fehlgeschlagen — {spec.name} läuft langsamer weiter",
+                level="warning",
+            )
     # NO voice pack here, on purpose (2026-09-10). The voices belong to the
     # Echokraut plugin, which installs them itself — a native install is always
     # driven by that plugin, so fetching them here would be a second party
     # writing into the same folder. `src/voicepack.py` stays for the CONTAINER,
     # where there is no plugin and an empty samples volume means every /tts is
     # a 404; `docker/entrypoint.sh` calls it.
-    _mark_done(step)
+    _mark_done(marker)
     ndjson.progress(index, TOTAL_STEPS, step, "Sprachmodelle geladen", percent=100, done=True)
 
 
@@ -909,7 +1027,7 @@ def step_serve(config) -> int:
     ndjson.progress(index, TOTAL_STEPS, step, f"Starte Server auf {config.host}:{config.port} …")
     env = _server_env(config)
     cmd = [
-        str(_venv_python()), "-m", "uvicorn",
+        str(_venv_python(engines.spec_for(config.tts_backend).group)), "-m", "uvicorn",
         "src.server:create_app", "--factory",
         "--host", config.host, "--port", str(config.port),
         "--log-level", "warning",
@@ -932,6 +1050,7 @@ def main(argv: list[str] | None = None) -> int:
         step_uv()
         step_python(config.python_version)
         det = step_detect(config)
+        _migrate_legacy_markers(config)
         step_deps(config, det)
         step_model(config)
         return step_serve(config)

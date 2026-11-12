@@ -95,7 +95,7 @@ def _resolve_model_dirs(config: Config) -> tuple[str, str]:
             raise RuntimeError(
                 f"MOSS-Modelldateien fehlen in {path}. "
                 "Hole sie mit `python -m src.moss_backend` nach (oder lösche "
-                ".state/model.done und starte neu)."
+                ".state/model-moss.done und starte neu)."
             )
     return str(checkpoint), str(tokenizer)
 

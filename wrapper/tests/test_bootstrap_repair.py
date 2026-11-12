@@ -55,6 +55,30 @@ class _Proc:
         self.stderr = stderr
 
 
+@pytest.fixture
+def state(bootstrap, monkeypatch, tmp_path):
+    """Real marker files in a temp `.state` — the markers are the behaviour."""
+    monkeypatch.setattr(bootstrap, "STATE_DIR", tmp_path / ".state")
+    return tmp_path / ".state"
+
+
+def _markers(state_dir):
+    return sorted(p.stem for p in state_dir.glob("*.done")) if state_dir.exists() else []
+
+
+def _quiet_install(bootstrap, monkeypatch, calls=None):
+    """Stub everything that would touch uv, a venv or a subprocess."""
+    calls = [] if calls is None else calls
+    monkeypatch.setattr(bootstrap, "_run_uv", lambda args, *_: calls.append([str(a) for a in args]))
+    monkeypatch.setattr(bootstrap, "_verify_group", lambda *a, **k: None)
+    monkeypatch.setattr(bootstrap.procutil, "run", lambda *a, **k: _Proc())
+    monkeypatch.setattr(bootstrap, "_uv_path", lambda: Path("uv"))
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: Path("py"))
+    monkeypatch.setattr(bootstrap.ndjson, "progress", lambda *a, **k: None)
+    monkeypatch.setattr(bootstrap.ndjson, "log", lambda *a, **k: None)
+    return calls
+
+
 def _cpu_detection(bootstrap):
     return bootstrap.gpu_detect.Detection(
         backend="cpu",
@@ -76,89 +100,72 @@ def test_datasets_constraint_defaults_past_pyextensiontype():
     assert floor >= (2, 16)
 
 
-def test_engine_install_carries_the_datasets_constraint(bootstrap, monkeypatch):
-    """It must ride in the SAME resolution as the engines, not a later install.
+def test_engine_install_carries_the_datasets_constraint(bootstrap, monkeypatch, state):
+    """It must ride in the SAME resolution as f5-tts, not a later install.
 
     Installed afterwards it would be a second resolution, which can no longer
     influence the datasets version f5-tts already pulled in.
     """
-    calls = []
-    monkeypatch.setattr(bootstrap, "_run_uv", lambda args, *_: calls.append(args))
-    monkeypatch.setattr(bootstrap, "_verify_venv", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_mark_done", lambda *_: None)
-    monkeypatch.setattr(bootstrap, "_is_done", lambda *_: False)
-    monkeypatch.setattr(bootstrap.procutil, "run", lambda *a, **k: _Proc())
-    monkeypatch.setattr(bootstrap, "_uv_path", lambda: Path("uv"))
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path("py"))
-
-    config = Config()
+    calls = _quiet_install(bootstrap, monkeypatch)
+    config = Config(tts_backend="f5")
     bootstrap.step_deps(config, _cpu_detection(bootstrap))
 
-    engine_install = [
-        [str(a) for a in call]
-        for call in calls
-        if str(WRAPPER_ROOT) in [str(a) for a in call]
-    ]
-    assert engine_install, "engine deps were never installed"
-    assert config.datasets_constraint in engine_install[0]
-    assert config.transformers_constraint in engine_install[0]
+    f5_install = [c for c in calls if "f5-tts" in c]
+    assert f5_install, "f5-tts was never installed"
+    assert config.datasets_constraint in f5_install[0]
+    assert config.transformers_constraint in f5_install[0]
 
 
 # --------------------------------------------------------------------------
 # the stale marker
 # --------------------------------------------------------------------------
 
-def test_healthy_existing_venv_is_skipped_not_rebuilt(bootstrap, monkeypatch):
+def test_healthy_existing_venv_is_skipped_not_rebuilt(bootstrap, monkeypatch, state):
     """The repair must not turn every rerun into a reinstall."""
-    monkeypatch.setattr(bootstrap, "_is_done", lambda *_: True)
-    monkeypatch.setattr(bootstrap, "_existing_venv_problem", lambda *a: (None, False))
-    cleared, ran = [], []
-    monkeypatch.setattr(bootstrap, "_clear_done", lambda name: cleared.append(name))
-    monkeypatch.setattr(bootstrap, "_run_uv", lambda args, *_: ran.append(args))
+    calls = _quiet_install(bootstrap, monkeypatch)
+    for name in ("deps-classic", "engine-f5"):
+        bootstrap._mark_done(name)
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
+    monkeypatch.setattr(bootstrap, "_engine_problem", lambda *a: None)
 
-    bootstrap.step_deps(Config(), _cpu_detection(bootstrap))
+    bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
 
-    assert cleared == []
-    assert ran == []
+    assert calls == []
+    assert _markers(state) == ["deps-classic", "engine-f5"]
 
 
-def test_broken_existing_venv_drops_the_marker_and_reinstalls(bootstrap, monkeypatch):
+def test_broken_existing_venv_drops_the_marker_and_reinstalls(bootstrap, monkeypatch, state):
     """Exactly the reported case: marker present, venv unusable."""
-    monkeypatch.setattr(bootstrap, "_is_done", lambda *_: True)
-    monkeypatch.setattr(bootstrap, "_existing_venv_problem", lambda *a: ("torch kaputt", False))
-    cleared, ran = [], []
-    monkeypatch.setattr(bootstrap, "_clear_done", lambda name: cleared.append(name))
-    monkeypatch.setattr(bootstrap, "_run_uv", lambda args, *_: ran.append(args))
-    monkeypatch.setattr(bootstrap, "_verify_venv", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_mark_done", lambda *_: None)
-    monkeypatch.setattr(bootstrap.procutil, "run", lambda *a, **k: _Proc())
-    monkeypatch.setattr(bootstrap, "_uv_path", lambda: Path("uv"))
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path("py"))
+    calls = _quiet_install(bootstrap, monkeypatch)
+    for name in ("deps-classic", "engine-f5", "engine-xtts"):
+        bootstrap._mark_done(name)
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: "torch kaputt")
 
-    bootstrap.step_deps(Config(), _cpu_detection(bootstrap))
+    bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
 
-    assert cleared == ["deps"], "the stale marker must be removed"
-    assert any("venv" in [str(a) for a in call] for call in ran), "no rebuild happened"
+    assert any(c[0] == "venv" for c in calls), "no rebuild happened"
+    # The rebuilt venv holds only the active engine — XTTS's marker must not
+    # survive into a venv that no longer contains it.
+    assert _markers(state) == ["deps-classic", "engine-f5"]
 
 
 def test_venv_problem_reports_instead_of_raising(bootstrap, monkeypatch, tmp_path):
     """A failing probe means 'reinstall', never an aborted bootstrap."""
     py = tmp_path / "python.exe"
     py.write_text("", encoding="utf-8")
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: py)
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: py)
 
     def boom(*_a, **_k):
-        raise bootstrap.FatalError("f5-tts verification failed: pyarrow. Delete .venv")
+        raise bootstrap.FatalError("torch verification failed: installed 2.4.1. Delete .venv")
 
     monkeypatch.setattr(bootstrap, "_verify_torch", boom)
-    problem, repairable = bootstrap._existing_venv_problem(Config(), "2.7.0")
-    assert problem is not None
-    assert "f5-tts" in problem
+    problem = bootstrap._foundation_problem("classic", Config(), "2.7.0")
+    assert problem and "torch" in problem
 
 
 def test_missing_venv_is_a_problem_even_with_the_marker(bootstrap, monkeypatch, tmp_path):
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: tmp_path / "gone" / "python.exe")
-    assert bootstrap._existing_venv_problem(Config(), "2.7.0") == ("venv fehlt", False)
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: tmp_path / "gone" / "python.exe")
+    assert bootstrap._foundation_problem("classic", Config(), "2.7.0") == "venv fehlt"
 
 
 # --------------------------------------------------------------------------
@@ -185,17 +192,32 @@ def test_verify_f5_reports_the_pyarrow_crash(bootstrap, monkeypatch):
     assert "PyExtensionType" in str(err.value)
 
 
-def test_verify_venv_runs_the_f5_check_too(bootstrap, monkeypatch):
+def test_verify_group_runs_foundation_and_each_engine(bootstrap, monkeypatch):
     """Guards the composition: a verify that is not called protects nothing."""
     called = []
     monkeypatch.setattr(bootstrap, "_verify_torch", lambda *a, **k: called.append("torch"))
     monkeypatch.setattr(bootstrap, "_verify_transformers", lambda *a: called.append("transformers"))
-    monkeypatch.setattr(bootstrap, "_verify_f5", lambda *a: called.append("f5"))
-    monkeypatch.setattr(bootstrap, "_verify_moss", lambda *a: called.append("moss"))
-    monkeypatch.setattr(bootstrap, "_verify_moss_onnx", lambda *a: called.append("moss-onnx"))
+    monkeypatch.setitem(bootstrap.ENGINE_VERIFIERS, "f5", lambda *a: called.append("f5"))
+    monkeypatch.setitem(bootstrap.ENGINE_VERIFIERS, "moss", lambda *a: called.append("moss"))
 
-    bootstrap._verify_venv("py", Config(), "2.7.0")
-    assert called == ["torch", "transformers", "f5", "moss", "moss-onnx"]
+    bootstrap._verify_group("py", Config(), "2.7.0", ["f5", "moss"])
+    assert called == ["torch", "transformers", "f5", "moss"]
+
+
+def test_every_engine_has_an_installer_and_a_verifier(bootstrap):
+    """A new engine in src/engines.py without these would crash mid-install."""
+    from src import engines
+
+    assert set(bootstrap.ENGINE_INSTALLERS) == set(engines.KNOWN_BACKENDS)
+    assert set(bootstrap.ENGINE_VERIFIERS) == set(engines.KNOWN_BACKENDS)
+
+
+def test_moss_verifier_checks_both_runtimes(bootstrap, monkeypatch):
+    called = []
+    monkeypatch.setattr(bootstrap, "_verify_moss", lambda *a: called.append("moss"))
+    monkeypatch.setattr(bootstrap, "_verify_moss_onnx", lambda *a: called.append("onnx"))
+    bootstrap.ENGINE_VERIFIERS["moss"]("py", Config())
+    assert called == ["moss", "onnx"]
 
 
 # --------------------------------------------------------------------------
@@ -235,38 +257,23 @@ def test_moss_install_can_be_switched_off(bootstrap, monkeypatch):
     bootstrap._install_moss(Config(moss_install={}), "py", 4, "deps")
 
 
-def test_moss_runs_before_the_torch_re_pin(bootstrap, monkeypatch):
+def test_moss_runs_before_the_torch_re_pin(bootstrap, monkeypatch, state):
     """Its own torch pin can move torch; the re-pin is what puts it back."""
     order = []
-    monkeypatch.setattr(bootstrap, "_is_done", lambda *_: False)
-    monkeypatch.setattr(bootstrap, "_mark_done", lambda *_: None)
-    monkeypatch.setattr(bootstrap, "_verify_venv", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path("py"))
-    monkeypatch.setattr(bootstrap, "_uv_path", lambda: Path("uv"))
-    monkeypatch.setattr(bootstrap.procutil, "run", lambda *a, **k: _Proc())
-    monkeypatch.setattr(bootstrap, "_install_moss", lambda *a, **k: order.append("moss"))
+    _quiet_install(bootstrap, monkeypatch)
+    monkeypatch.setitem(bootstrap.ENGINE_INSTALLERS, "moss", lambda *a, **k: order.append("moss"))
 
     def record(args, *_):
         if any(str(a).startswith("torch==") for a in args):
             order.append("torch-pin")
 
     monkeypatch.setattr(bootstrap, "_run_uv", record)
-    bootstrap.step_deps(Config(), _cpu_detection(bootstrap))
+    bootstrap.step_deps(Config(tts_backend="moss"), _cpu_detection(bootstrap))
 
     assert "moss" in order, "moss was never installed"
     assert "torch-pin" in order[order.index("moss") + 1:], "no re-pin after the moss install"
 
 
-def test_verify_venv_checks_moss_too(bootstrap, monkeypatch):
-    called = []
-    monkeypatch.setattr(bootstrap, "_verify_torch", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_verify_transformers", lambda *a: None)
-    monkeypatch.setattr(bootstrap, "_verify_f5", lambda *a: None)
-    monkeypatch.setattr(bootstrap, "_verify_moss", lambda *a: called.append("moss"))
-    monkeypatch.setattr(bootstrap, "_verify_moss_onnx", lambda *a: None)
-
-    bootstrap._verify_venv("py", Config(), "2.7.0")
-    assert called == ["moss"]
 
 
 def test_verify_moss_imports_the_runtime_module(bootstrap, monkeypatch):
@@ -302,57 +309,43 @@ def test_verify_moss_reports_a_missing_package(bootstrap, monkeypatch):
 # .venv\Scripts — leaving the install broken rather than merely un-upgraded.
 # --------------------------------------------------------------------------
 
-def test_a_missing_engine_is_repaired_in_place(bootstrap, monkeypatch):
-    """The ordinary upgrade must not cost a multi-gigabyte torch download.
-
-    torch and transformers verified fine; only an engine package was absent.
-    Rebuilding would throw away a working foundation to add 14 MB.
-    """
-    monkeypatch.setattr(bootstrap, "_verify_torch", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_verify_transformers", lambda *a: None)
-    monkeypatch.setattr(bootstrap, "_verify_f5", lambda *a: None)
-
+def test_a_missing_engine_is_reported_by_its_own_probe(bootstrap, monkeypatch):
+    """An absent engine is an ENGINE problem (repair in place), not a
+    foundation problem (rebuild)."""
     def missing_moss(*_a, **_k):
         raise bootstrap.FatalError("moss verification failed: No module named 'moss_tts_nano_runtime'")
 
-    monkeypatch.setattr(bootstrap, "_verify_moss", missing_moss)
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path(__file__))  # exists
-
-    problem, repairable = bootstrap._existing_venv_problem(Config(), "2.7.0")
-    assert problem and repairable is True
+    monkeypatch.setitem(bootstrap.ENGINE_VERIFIERS, "moss", missing_moss)
+    assert "moss" in bootstrap._engine_problem("moss", "py", Config())
 
 
-def test_a_wrong_torch_still_forces_a_rebuild(bootstrap, monkeypatch):
+def test_a_wrong_torch_still_forces_a_rebuild(bootstrap, monkeypatch, tmp_path):
     """The foundation cannot be patched over: no amount of installing fixes a
     venv whose torch is the wrong build."""
     def bad_torch(*_a, **_k):
         raise bootstrap.FatalError("torch verification failed: installed 2.4.1")
 
     monkeypatch.setattr(bootstrap, "_verify_torch", bad_torch)
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path(__file__))
-
-    problem, repairable = bootstrap._existing_venv_problem(Config(), "2.7.0")
-    assert problem and repairable is False
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: Path(__file__))  # exists
+    assert bootstrap._foundation_problem("classic", Config(), "2.7.0")
 
 
-def test_repair_installs_without_recreating_the_venv(bootstrap, monkeypatch):
+def test_repair_installs_without_recreating_the_venv(bootstrap, monkeypatch, state):
     """The venv must NOT be deleted — that is what collided with the server."""
-    monkeypatch.setattr(bootstrap, "_is_done", lambda *_: True)
-    monkeypatch.setattr(bootstrap, "_existing_venv_problem", lambda *a: ("moss fehlt", True))
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path("py"))
-    monkeypatch.setattr(bootstrap, "_verify_venv", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_mark_done", lambda *_: None)
+    _quiet_install(bootstrap, monkeypatch)
+    for name in ("deps-classic", "engine-f5", "engine-moss"):
+        bootstrap._mark_done(name)
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
+    monkeypatch.setattr(bootstrap, "_engine_problem", lambda e, *a: "moss fehlt" if e == "moss" else None)
     created, installed = [], []
     monkeypatch.setattr(bootstrap, "_create_venv", lambda *a, **k: created.append(a))
-    monkeypatch.setattr(bootstrap, "_install_engines", lambda *a, **k: installed.append(a))
-    cleared = []
-    monkeypatch.setattr(bootstrap, "_clear_done", lambda name: cleared.append(name))
+    monkeypatch.setattr(bootstrap, "_install_engines", lambda *a, **k: installed.append(a[3]))
 
-    bootstrap.step_deps(Config(), _cpu_detection(bootstrap))
+    bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
 
-    assert created == [], "the venv must not be recreated for a missing engine"
-    assert installed, "the engines were never installed"
-    assert "deps" not in cleared, "the deps marker must be kept — the venv is fine"
+    assert created == [], "the venv must not be recreated for a broken engine"
+    assert installed == [["moss"]], "only the broken engine is reinstalled"
+    assert "deps-classic" in _markers(state), "the venv marker must be kept — the venv is fine"
 
 
 def test_a_locked_venv_directory_is_retried(bootstrap, monkeypatch):
@@ -436,43 +429,46 @@ def test_a_free_directory_costs_no_waiting(bootstrap, monkeypatch):
     bootstrap._create_venv("3.11", 4, "deps")
 
 
-def test_adding_an_engine_also_re_runs_the_model_step(bootstrap, monkeypatch):
-    """A newly installed engine cannot have its weights on disk yet.
+def test_adding_an_engine_also_re_runs_its_model_step(bootstrap, monkeypatch, state):
+    """A (re)installed engine may have no weights on disk yet.
 
-    `model.done` survives from the older install, so without this the download
-    step is skipped and the server starts an engine with no model — which
-    surfaces as transformers reinterpreting the missing path as a repo id
+    An install from before the engine existed has a `model.done` that the
+    legacy migration turns into "weights present" for it. Without clearing, the
+    download step is skipped and the server starts an engine with no model —
+    which surfaces as transformers reinterpreting the missing path as a repo id
     ("Repo id must use alphanumeric chars"), naming neither cause nor fix.
     """
-    cleared = []
-    monkeypatch.setattr(bootstrap, "_is_done", lambda name: True)
-    monkeypatch.setattr(bootstrap, "_existing_venv_problem", lambda *a: ("moss fehlt", True))
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path("py"))
-    monkeypatch.setattr(bootstrap, "_verify_venv", lambda *a, **k: None)
+    _quiet_install(bootstrap, monkeypatch)
+    for name in ("deps-classic", "engine-f5", "model-f5-de", "model-moss", "model-xtts"):
+        bootstrap._mark_done(name)
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
+    monkeypatch.setattr(bootstrap, "_engine_problem", lambda *a: None)
     monkeypatch.setattr(bootstrap, "_install_engines", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_mark_done", lambda *_: None)
-    monkeypatch.setattr(bootstrap, "_clear_done", lambda name: cleared.append(name))
 
-    bootstrap.step_deps(Config(), _cpu_detection(bootstrap))
+    bootstrap.step_deps(Config(tts_backend="moss"), _cpu_detection(bootstrap))
 
-    assert "model" in cleared, "the model step must run again after adding an engine"
+    markers = _markers(state)
+    assert "engine-moss" in markers
+    assert "model-moss" not in markers, "the new engine's download must run again"
+    assert {"model-f5-de", "model-xtts"} <= set(markers), "other engines' weights are untouched"
 
 
-def test_a_healthy_install_does_not_re_download_models(bootstrap, monkeypatch):
+def test_a_healthy_install_does_not_re_download_models(bootstrap, monkeypatch, state):
     """The re-check is for upgrades, not for every start."""
-    cleared = []
-    monkeypatch.setattr(bootstrap, "_is_done", lambda name: True)
-    monkeypatch.setattr(bootstrap, "_existing_venv_problem", lambda *a: (None, False))
-    monkeypatch.setattr(bootstrap, "_clear_done", lambda name: cleared.append(name))
+    _quiet_install(bootstrap, monkeypatch)
+    for name in ("deps-classic", "engine-xtts", "model-xtts"):
+        bootstrap._mark_done(name)
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
+    monkeypatch.setattr(bootstrap, "_engine_problem", lambda *a: None)
 
-    bootstrap.step_deps(Config(), _cpu_detection(bootstrap))
+    bootstrap.step_deps(Config(tts_backend="xtts"), _cpu_detection(bootstrap))
 
-    assert cleared == []
+    assert _markers(state) == ["deps-classic", "engine-xtts", "model-xtts"]
 
 
 # ------------------------------------------------ voices are not our business
 
-def test_the_native_install_does_not_fetch_voices(bootstrap, tmp_path, monkeypatch):
+def test_the_native_install_does_not_fetch_voices(bootstrap, tmp_path, monkeypatch, state):
     """`step_model` downloads WEIGHTS, never the voice pack (decided 2026-09-10).
 
     The voices belong to the Echokraut plugin, which installs them itself, and a
@@ -484,20 +480,139 @@ def test_the_native_install_does_not_fetch_voices(bootstrap, tmp_path, monkeypat
     Asserted on the commands actually issued, because the module still exists:
     nothing about its presence would catch the bootstrap calling it again.
     """
+    called = _model_step(bootstrap, monkeypatch, tmp_path)
+    bootstrap.step_model(Config(tts_backend="f5", models_dir=str(tmp_path)))
+
+    modules = [c[c.index("-m") + 1] for c in called if "-m" in c]
+    assert "src.voicepack" not in modules, "the native install must not fetch voices"
+    assert "src.models" in modules, "…while the weights it IS responsible for still arrive"
+
+
+def _model_step(bootstrap, monkeypatch, tmp_path):
     called: list[list[str]] = []
     monkeypatch.setattr(bootstrap, "_popen_forward", lambda cmd, env: called.append(list(cmd)) or 0)
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: tmp_path / "python.exe")
-    monkeypatch.setattr(bootstrap, "_mark_done", lambda step: None)
-    monkeypatch.setattr(bootstrap, "_is_done", lambda step: False)
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: tmp_path / "python.exe")
     monkeypatch.setattr(bootstrap.ndjson, "progress", lambda *a, **k: None)
     monkeypatch.setattr(bootstrap.ndjson, "log", lambda *a, **k: None)
     monkeypatch.setattr(bootstrap, "_server_env", lambda config: {})
+    return called
 
-    bootstrap.step_model(Config(models_dir=str(tmp_path)))
 
-    modules = [c[-1] for c in called if len(c) >= 2 and c[-2] == "-m"]
-    assert "src.voicepack" not in modules, "the native install must not fetch voices"
-    assert "src.models" in modules, "…while the weights it IS responsible for still arrive"
+@pytest.mark.parametrize("backend, modules", [
+    ("f5", ["src.models"]),
+    ("xtts", ["src.xtts_backend"]),
+    ("moss", ["src.moss_backend", "src.moss_onnx_backend"]),
+])
+def test_only_the_active_engines_weights_are_downloaded(bootstrap, monkeypatch, tmp_path, state, backend, modules):
+    """Lazy install: the install-everything era cost ~12 GB of weights per
+    installation, whatever engine was used (user complaint, 2026-11-12)."""
+    called = _model_step(bootstrap, monkeypatch, tmp_path)
+    bootstrap.step_model(Config(tts_backend=backend, models_dir=str(tmp_path)))
+    assert [c[c.index("-m") + 1] for c in called] == modules
+
+
+def test_f5_downloads_only_the_active_language(bootstrap, monkeypatch, tmp_path, state):
+    called = _model_step(bootstrap, monkeypatch, tmp_path)
+    bootstrap.step_model(Config(tts_backend="f5", language="fr", models_dir=str(tmp_path)))
+    assert called[0][-1] == "--active-language"
+    assert _markers(state) == ["model-f5-fr"]
+
+
+def test_a_language_switch_downloads_that_language(bootstrap, monkeypatch, tmp_path, state):
+    bootstrap._mark_done("model-f5-de")
+    called = _model_step(bootstrap, monkeypatch, tmp_path)
+    bootstrap.step_model(Config(tts_backend="f5", language="de", models_dir=str(tmp_path)))
+    assert called == [], "the active language is already there"
+    bootstrap.step_model(Config(tts_backend="f5", language="en", models_dir=str(tmp_path)))
+    assert len(called) == 1, "a new language is fetched on the switch"
+
+
+def test_a_failed_optional_download_is_not_fatal(bootstrap, monkeypatch, tmp_path, state):
+    """MOSS without its ONNX graphs still works (PyTorch fallback)."""
+    called = _model_step(bootstrap, monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        bootstrap, "_popen_forward",
+        lambda cmd, env: called.append(cmd) or (1 if "src.moss_onnx_backend" in cmd else 0),
+    )
+    bootstrap.step_model(Config(tts_backend="moss", models_dir=str(tmp_path)))
+    assert _markers(state) == ["model-moss"]
+
+
+def test_a_failed_engine_download_is_fatal_and_leaves_no_marker(bootstrap, monkeypatch, tmp_path, state):
+    _model_step(bootstrap, monkeypatch, tmp_path)
+    monkeypatch.setattr(bootstrap, "_popen_forward", lambda cmd, env: 1)
+    with pytest.raises(bootstrap.FatalError):
+        bootstrap.step_model(Config(tts_backend="xtts", models_dir=str(tmp_path)))
+    assert _markers(state) == []
+
+
+# ------------------------------------------------------------ lazy install
+
+def test_a_fresh_install_installs_only_the_active_engine(bootstrap, monkeypatch, state):
+    calls = _quiet_install(bootstrap, monkeypatch)
+    bootstrap.step_deps(Config(tts_backend="xtts"), _cpu_detection(bootstrap))
+
+    flat = [a for c in calls for a in c]
+    assert "coqui-tts" in flat
+    assert "f5-tts" not in flat, "F5 must not be installed for an XTTS user"
+    assert not any("MOSS-TTS-Nano" in a for a in flat), "MOSS must not be installed either"
+    assert _markers(state) == ["deps-classic", "engine-xtts"]
+
+
+def test_switching_engine_adds_it_to_the_existing_venv(bootstrap, monkeypatch, state):
+    """A switch is a restart that installs what is missing — no new venv."""
+    calls = _quiet_install(bootstrap, monkeypatch)
+    for name in ("deps-classic", "engine-xtts"):
+        bootstrap._mark_done(name)
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
+    monkeypatch.setattr(bootstrap, "_engine_problem", lambda *a: None)
+    verified = []
+    monkeypatch.setattr(bootstrap, "_verify_group", lambda py, c, tv, ids: verified.append(ids))
+
+    bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
+
+    assert not any(c[0] == "venv" for c in calls), "the venv must be reused"
+    assert any("f5-tts" in c for c in calls)
+    assert not any("coqui-tts" in c for c in calls), "the healthy engine is left alone"
+    # Re-verified as a whole: the new resolution may have moved a package
+    # the already installed engine needed.
+    assert verified == [["f5", "xtts"]]
+    assert _markers(state) == ["deps-classic", "engine-f5", "engine-xtts"]
+
+
+def test_legacy_markers_become_per_engine_markers(bootstrap, state):
+    """An install from before lazy install neither rebuilds nor re-downloads."""
+    bootstrap._mark_done("deps")
+    bootstrap._mark_done("model")
+    config = Config()
+
+    bootstrap._migrate_legacy_markers(config)
+
+    expected = {"deps-classic", "engine-f5", "engine-xtts", "engine-moss", "model-xtts", "model-moss"}
+    expected |= {f"model-f5-{lang}" for lang in config.languages}
+    assert set(_markers(state)) == expected
+
+
+def test_legacy_migration_is_a_no_op_without_old_markers(bootstrap, state):
+    bootstrap._mark_done("engine-xtts")
+    bootstrap._migrate_legacy_markers(Config())
+    assert _markers(state) == ["engine-xtts"]
+
+
+def test_the_server_runs_from_the_active_engines_venv(bootstrap, monkeypatch):
+    seen = []
+    monkeypatch.setattr(bootstrap, "_popen_forward", lambda cmd, env: seen.append(cmd) or 0)
+    monkeypatch.setattr(bootstrap, "_server_env", lambda config: {})
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda group="classic": Path(f"venv-{group}/python"))
+    monkeypatch.setattr(bootstrap.ndjson, "progress", lambda *a, **k: None)
+    bootstrap.step_serve(Config(tts_backend="moss"))
+    assert seen[0][0] == str(Path("venv-classic/python"))
+
+
+def test_the_classic_group_keeps_the_historical_venv(bootstrap):
+    """Every existing install's `.venv` stays valid — no migration, no download."""
+    assert bootstrap._env_dir("classic") == bootstrap.VENV_DIR
+    assert bootstrap._env_dir("qwen").name == ".venv-qwen"
 
 
 # ------------------------------------------------- upgrading onto a new runtime
@@ -505,26 +620,18 @@ def test_the_native_install_does_not_fetch_voices(bootstrap, tmp_path, monkeypat
 def test_a_venv_without_onnxruntime_is_repairable(bootstrap, monkeypatch):
     """The reported 0.0.1.4 upgrade: MOSS fell back to PyTorch on every start.
 
-    An install predating the ONNX runtime carries a valid `deps.done`, so the
-    dependency step is skipped and onnxruntime never arrives. The engine then
-    degrades to PyTorch, correctly and 2.5x slower, and only the log says why.
-    The venv itself is fine, so this is an in-place repair — the same shape as
-    the 0.0.1.0 upgrade, where an older marker skipped the step that would have
-    installed a newly added engine.
+    An install predating the ONNX runtime carries valid markers, so without a
+    probe the dependency step is skipped and onnxruntime never arrives. The
+    engine then degrades to PyTorch, correctly and 2.5x slower, and only the log
+    says why. It is an ENGINE problem → repaired in place, no torch rebuild.
     """
-    monkeypatch.setattr(bootstrap, "_verify_torch", lambda *a, **k: None)
-    monkeypatch.setattr(bootstrap, "_verify_transformers", lambda *a: None)
-    monkeypatch.setattr(bootstrap, "_verify_f5", lambda *a: None)
     monkeypatch.setattr(bootstrap, "_verify_moss", lambda *a: None)
 
     def missing_onnx(*_a, **_k):
         raise bootstrap.FatalError("moss onnx runtime missing: No module named 'onnxruntime'")
 
     monkeypatch.setattr(bootstrap, "_verify_moss_onnx", missing_onnx)
-    monkeypatch.setattr(bootstrap, "_venv_python", lambda: Path(__file__))  # exists
-
-    problem, repairable = bootstrap._existing_venv_problem(Config(), "2.7.0")
-    assert problem and repairable is True, "one small package must not force a torch rebuild"
+    assert bootstrap._engine_problem("moss", "py", Config())
 
 
 def test_onnx_probe_is_skipped_when_switched_off(bootstrap, monkeypatch):
@@ -547,3 +654,36 @@ def test_onnx_probe_checks_the_vendor_module_too(bootstrap, monkeypatch):
     assert seen, "the probe has to actually run"
     source = seen[0][-1]
     assert "onnxruntime" in source and "onnx_tts_runtime" in source
+
+
+def test_a_sound_venv_without_marker_is_reused_not_rebuilt(bootstrap, monkeypatch, state):
+    """Live, 2026-11-12: a first install whose ENGINE step failed left a venv
+    with a good torch but no marker. The next start rebuilt it, re-downloading
+    torch, and died on the Windows directory lock (os error 5)."""
+    calls = _quiet_install(bootstrap, monkeypatch)
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: Path(__file__))  # exists
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
+
+    bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
+
+    assert not any(c[0] == "venv" for c in calls), "the sound venv must be reused"
+    assert any("f5-tts" in c for c in calls)
+    assert _markers(state) == ["deps-classic", "engine-f5"]
+
+
+def test_a_broken_venv_without_marker_is_rebuilt(bootstrap, monkeypatch, state):
+    calls = _quiet_install(bootstrap, monkeypatch)
+    monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: Path(__file__))  # exists
+    monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: "torch kaputt")
+
+    bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
+
+    assert any(c[0] == "venv" for c in calls)
+
+
+def test_xtts_brings_six_which_coqui_imports_but_does_not_declare(bootstrap, monkeypatch, state):
+    """Found by the Windows install test: without f5-tts beside it, coqui's
+    `import six` failed in an XTTS-only venv."""
+    calls = _quiet_install(bootstrap, monkeypatch)
+    bootstrap.step_deps(Config(tts_backend="xtts"), _cpu_detection(bootstrap))
+    assert any("coqui-tts" in c and "six" in c for c in calls)

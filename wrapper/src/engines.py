@@ -20,28 +20,44 @@ from dataclasses import dataclass
 class EngineSpec:
     id: str
     """Value of ``--tts-backend``; identical to the ``id`` in ``engines.json``."""
-    env: str
+    name: str
+    """Display name for user-facing messages (log lines, HTTP errors)."""
+    group: str
     """venv group the engine lives in. Engines in one group share a venv and
     must therefore agree on their dependencies (transformers above all)."""
     model_module: str
     """``python -m <module>`` downloads this engine's weights (idempotent)."""
     per_language: bool = False
     """True when the engine loads one model per language (F5's finetunes), so a
-    language switch needs a download of its own."""
+    language switch needs a download of its own (``--active-language``)."""
+    optional_model_modules: tuple[str, ...] = ()
+    """Further downloads whose failure is NOT fatal (MOSS's ONNX graphs: without
+    them the engine falls back to its slower PyTorch runtime and says so)."""
 
 
-CLASSIC_ENV = "classic"
+CLASSIC_GROUP = "classic"
+"""f5 + xtts + moss: transformers >=4.57,<5 (coqui needs <5), the historical ``.venv``."""
 
 ENGINES: dict[str, EngineSpec] = {
     spec.id: spec
     for spec in (
-        EngineSpec("f5", CLASSIC_ENV, "src.models", per_language=True),
-        EngineSpec("xtts", CLASSIC_ENV, "src.xtts_backend"),
-        EngineSpec("moss", CLASSIC_ENV, "src.moss_backend"),
+        EngineSpec("f5", "F5-TTS", CLASSIC_GROUP, "src.models", per_language=True),
+        EngineSpec("xtts", "XTTS", CLASSIC_GROUP, "src.xtts_backend"),
+        EngineSpec(
+            "moss", "MOSS-TTS-Nano", CLASSIC_GROUP, "src.moss_backend",
+            optional_model_modules=("src.moss_onnx_backend",),
+        ),
     )
 }
 
 KNOWN_BACKENDS: tuple[str, ...] = tuple(ENGINES)
+
+GROUPS: tuple[str, ...] = tuple(dict.fromkeys(spec.group for spec in ENGINES.values()))
+
+
+def engines_in(group: str) -> list[EngineSpec]:
+    """Every engine that lives in venv group ``group``, in registry order."""
+    return [spec for spec in ENGINES.values() if spec.group == group]
 
 
 def spec_for(backend: str) -> EngineSpec:

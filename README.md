@@ -25,10 +25,8 @@ start-moss.bat         # Windows, MOSS-TTS-Nano backend
 ./start-moss.sh        # Linux/macOS, MOSS-TTS-Nano backend
 ```
 
-All engines and all their weights are installed either way; the launcher only picks (via
-`--tts-backend f5` / `xtts` / `moss`) which engine the worker pool loads at startup, so
-switching is a restart, not a reinstall. All launchers forward extra arguments, e.g.
-`start-xtts.bat --language en`.
+The launcher picks (via `--tts-backend f5` / `xtts` / `moss`) which engine is installed and
+loaded. Only the **selected engine** (and, for F5, the selected language) is installed and downloaded. Switching engine or language is a restart; the bootstrap notices what is missing and installs or downloads just that (a few hundred MB to a few GB, with the usual progress events). Weights of engines you no longer use stay on disk until you delete them yourself (`wrapper/models/`). All launchers forward extra arguments, e.g. `start-xtts.bat --language en`.
 
 Under the hood these call `wrapper/bootstrap/install_win.ps1` / `install_linux.sh` (which fetch `uv`)
 with `--start --tts-backend <…>`. A host process that already has a Python can run the bootstrap directly:
@@ -39,9 +37,9 @@ python wrapper/bootstrap/bootstrap.py --start --parent-pid <host_pid>
 
 The bootstrap runs a fixed 6-step sequence (obtain `uv` → pin Python → detect GPU → install deps →
 preload models → serve) and reports each step as an NDJSON `progress` event on stdout. When the
-server is listening it emits a `ready` event with host/port/backend. **All TTS engines and all of
-their model weights are installed once**, so switching engine or language is only a restart (see
-[TTS backends](#tts-backends)).
+server is listening it emits a `ready` event with host/port/backend. **Only the active engine and
+its weights are installed** (see [TTS backends](#tts-backends)); a switch installs the next one on
+the following start.
 
 ### Why torch is pinned to 2.7.x
 
@@ -399,7 +397,7 @@ built-in ASR and cached. The `xtts` backend needs no transcript (it clones from 
 The wrapper ships three interchangeable engines. A process loads **one** at startup, selected by
 `tts_backend` (config) or `--tts-backend <f5|xtts|moss>` (default `f5`). An unrecognised value is
 rejected at startup with the list of valid names, rather than quietly running F5. `GET /health` reports
-the active backend. All engines are installed by the bootstrap, so switching is only a restart.
+the active backend. Switching is a restart that installs the newly selected engine if it is missing.
 
 | Backend | Model | Reference transcript | Notes |
 |---------|-------|----------------------|-------|
@@ -486,9 +484,9 @@ UI uses to grey the selector out for `f5`).
 | `fr` | `F5TTS_Base` finetune | `RASPIAUDIO/F5-French-MixedSpeakers-reduced` (CC-BY-NC) |
 | `ja` | `F5TTS_Base` finetune | `Jmica/F5TTS` (CC-BY-NC) |
 
-The bootstrap **downloads all four** F5 checkpoints (and the XTTS-v2 model) at install time, so
-switching the F5 language (or the backend) is just a restart with a different `--language` /
-`--tts-backend` (no re-download). `GET /health` reports the startup language. Language handling is
+The native bootstrap downloads **only the active language's** F5 checkpoint; switching the F5
+language is a restart with a different `--language` that downloads that one (the container image
+still fetches all four). `GET /health` reports the startup language. Language handling is
 backend-aware: on `f5`, a per-request `language` is **ignored** — the loaded/startup model is always
 used (F5 can only voice its one finetune); on `xtts`, any of its supported codes
 (`en es fr de it pt pl tr ru nl cs ar zh-cn ja hu ko hi`) is accepted per request and an unsupported

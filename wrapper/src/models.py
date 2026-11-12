@@ -118,8 +118,13 @@ def resolve_model(config: Config, language: Optional[str] = None) -> ResolvedMod
     return ResolvedModel(arch=arch, ckpt_file=ckpt, vocab_file=vocab)
 
 
-def download_all(config: Config) -> None:
+def download_all(config: Config, languages: Optional[list[str]] = None) -> None:
     """Pre-download the checkpoints for every configured language (install time).
+
+    ``languages`` narrows it to those codes. The native bootstrap passes only
+    the ACTIVE language (lazy install, plan ``qwen3-und-lazy-install.md`` §3.3);
+    a language switch is a restart that downloads the next one. The container
+    still fetches all of them (``python -m src.models`` without a flag).
 
     Idempotent: HuggingFace caching means re-runs are fast. Each language is
     reported as an NDJSON ``log`` line (start/done) plus per-file ``progress``
@@ -133,6 +138,8 @@ def download_all(config: Config) -> None:
     # current label from ``mp`` (set per language via ``stage``).
     with mp.patch():
         for lang, entry in config.languages.items():
+            if languages is not None and lang not in languages:
+                continue
             mp.stage(f"{lang}: ")
             ndjson.log(f"Lade Modell '{lang}' …")
             if entry.get("hf_repo"):
@@ -146,13 +153,16 @@ def download_all(config: Config) -> None:
 
 
 if __name__ == "__main__":
-    # Entry point used by the bootstrap (run inside the venv): downloads every
-    # configured language's checkpoint into models/.
+    # Entry point (run inside the venv). Without a flag it downloads every
+    # configured language (container); `--active-language` only the language
+    # the server is about to load (native bootstrap, lazy install).
     import sys
     import traceback
 
     try:
-        download_all(load_config())
+        cfg = load_config()
+        only = [cfg.language] if "--active-language" in sys.argv[1:] else None
+        download_all(cfg, only)
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
         ndjson.error(f"model download failed: {exc}", fatal=True)

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from pathlib import Path
 
-from . import ndjson, wav
+from . import engines, ndjson, wav
 from .config import Config, load_config
 from .engine import Engine, EngineFailed, QueueFull, Reference, TtsParams
 from .gpu_detect import detect_backend
@@ -90,8 +90,8 @@ class AsrCheckRequest(BaseModel):
     language: Optional[str] = None
 
 
-# Display names of the backends for user-facing messages.
-BACKEND_NAMES = {"f5": "F5-TTS", "xtts": "XTTS", "moss": "MOSS-TTS-Nano"}
+# Display names of the backends for user-facing messages (owned by engines.py).
+BACKEND_NAMES = {spec.id: spec.name for spec in engines.ENGINES.values()}
 
 
 def _request_languages(config: Config) -> Optional[frozenset]:

@@ -38,11 +38,11 @@ def bootstrap(monkeypatch):
     monkeypatch.setattr(mod, "_run_uv", lambda args, *_a, **_k: calls.append(list(args)))
     monkeypatch.setattr(mod, "_is_done", lambda _step: False)
     monkeypatch.setattr(mod, "_mark_done", lambda _step: None)
-    monkeypatch.setattr(mod, "_venv_python", lambda: Path("py"))
+    monkeypatch.setattr(mod, "_venv_python", lambda *_a: Path("py"))
     monkeypatch.setattr(mod.procutil, "run", lambda *_a, **_k: None)
     # One stub for the whole verification block: these tests pin the INSTALL
     # shape, and the block's own composition is covered in test_bootstrap_repair.
-    monkeypatch.setattr(mod, "_verify_venv", lambda *_a, **_k: None)
+    monkeypatch.setattr(mod, "_verify_group", lambda *_a, **_k: None)
     monkeypatch.setattr(mod.ndjson, "progress", lambda *_a, **_k: None)
     mod._recorded_calls = calls
     return mod
@@ -93,8 +93,8 @@ def test_torch_comes_from_wheel_urls_and_never_an_index(bootstrap):
     assert len(torch_cmds) == 2
 
 
-def test_engines_are_still_one_resolution(bootstrap):
-    config = Config()
+def test_the_engine_carries_the_transformers_pin(bootstrap):
+    config = Config(tts_backend="xtts")
     bootstrap.step_deps(config, _rocm_win_detection(config))
     engine_cmds = [
         c

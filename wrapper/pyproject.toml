@@ -6,8 +6,9 @@ requires-python = ">=3.10"
 # NOTE: torch / torchaudio / torch-directml are intentionally NOT listed here.
 # The bootstrap installs them from a backend-specific index (CUDA/ROCm/DirectML/CPU)
 # determined at runtime by gpu_detect.py (see SPEC §3 step 4 and §4).
+# The ENGINES are not listed either: the bootstrap installs only the active one
+# (f5-tts / coqui-tts / MOSS, see bootstrap._install_* and src/engines.py).
 dependencies = [
-    "f5-tts",
     "fastapi",
     "uvicorn",
     "soundfile",

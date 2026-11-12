@@ -1,6 +1,6 @@
 # Qwen3-TTS als Engine + Lazy-Install (nur aktive Engine installieren)
 
-Stand 2026-11-12 · Status: **Entwurf; Fragen 2, 4, 5, 6 entschieden (§6), 1 und 3 offen**
+Stand 2026-11-12 · Status: **alle Fragen entschieden (§6); Phasen 1–2 umgesetzt**
 
 Zwei WORKLOG-Doings, bewusst zusammen geplant, weil Qwen ohne die Lazy-Install-Mechanik nicht
 einbaubar ist (eigenes venv) und die Lazy-Install-Mechanik ohne eine zweite venv-Gruppe nur halb
@@ -164,7 +164,13 @@ nicht geht. Whisper (~1,6 GB) lädt erst beim ersten Bedarf, nicht bei der Insta
 - **Prompt-Cache:** `inline_ref.ConditioningCache` (LRU, `inline_ref_cache_size`). Schlüssel:
   Datei-Referenz = (Pfad, mtime, ref_text, xvec_only); Inline = `voice_id` + xvec_only. Erzeugt über
   die Prompt-API des Basismodells mit `(array, sr)` und angehängten 0,5 s Stille (wie
-  `_load_ref_audio_with_silence`). **Genauen Aufruf in Phase 3 als erstes am PC verifizieren** (Spike).
+  `_load_ref_audio_with_silence`). **Spike 2026-11-13 (0.5.4, RTX 5090):**
+  `model.model.create_voice_clone_prompt(ref_audio=(array, sr), ref_text=…)` → Liste von
+  `VoiceClonePromptItem`, als `voice_clone_prompt=` übergeben → **bitgleich** zum Pfad-Weg; Kodieren
+  0,03 s; erster Ton 0,31 s statt 1,26 s beim ersten Pfad-Aufruf. xvec: `ref_text=""`,
+  `x_vector_only_mode=True`, **ohne** angehängte Stille (die Bibliothek hängt dort keine an).
+  Default-Temperatur der Bibliothek: 0,9. Beim Import meldet das Paket `sox` „SoX could not be
+  found!“ auf stdout/stderr — reines Rauschen (wir laden über soundfile), im Worker unterdrücken.
 - **Fehlender `ref_text`** (kein Sidecar, keiner im Request, ASR aus oder leer): Rückfall auf
   `xvec_only` für diese Anfrage + `log_once`-Warnung — statt eines 500. Klingt schlechter, ist aber
   hörbar statt stumm.
@@ -257,22 +263,15 @@ Bool-Felder in `_coerce` eintragen (sonst bleiben sie Strings). `_server_env` re
 - (6) **Erst Lazy-Install (Phasen 1–2), dann Qwen.**
 
 **Offen:**
-1. **Braucht Qwen überhaupt ein eigenes venv?** Neu gefunden (PyPI-Metadaten): das eigene venv
-   erzwingt nur **faster-qwen3-tts ≥ 0.4.0** (Umstieg auf `qwen-tts-hf`, transformers ≥ 5.15.1,
-   huggingface-hub ≥ 1.5 — zwei harte Konflikte mit coqui/transformers 4.x, das `hub < 1.0` verlangt).
-   **0.3.0–0.3.2 hängen an `qwen-tts` (Apache-2.0) mit `transformers==4.57.3` und `hub < 1.0`** — das
-   liegt INNERHALB unseres `classic`-Pins `>=4.57,<5`. Wenn 0.3.2 gleich schnell ist und die nötigen
-   Parameter hat (Streaming, `non_streaming_mode`, `xvec_only`, `voice_clone_prompt`), entfällt
-   `.venv-qwen` komplett: Qwen ist dann eine vierte Engine im `classic`-venv.
-   → **Spike am PC:** 0.3.2 gegen 0.5.4, gleiche Sätze/Stimmen, rtf/erster Ton/Teile/VRAM + API.
-   Preis von 0.3.2: eingefroren auf einem alten Stand (Fixes ab 0.4 fehlen), `transformers` im
-   classic-venv wird auf genau 4.57.3 festgelegt (qwen-tts pinnt hart).
-3. **AMD:** ROCm läuft seit 7.2.1 nativ unter Windows (nur RX 9000 + ausgewählte 7000, torch 2.9.1,
-   Python 3.12) — der Wrapper hat den Pfad `rocm_win` seit 2026-08-07, auf echter AMD-Hardware
-   ungetestet. Ob die CUDA-Graphs von faster-qwen3-tts unter HIP (Linux oder Windows) laufen, ist
-   unbekannt. Vorschlag: NVIDIA offiziell; AMD zulassen, aber als „experimentell" markiert und
-   **ohne CPU-Rückfall** (Qwen auf der CPU wäre unbenutzbar langsam — lieber eine klare Fehlermeldung
-   als der heutige stille Neuaufbau auf der CPU für fragile Geräte).
+1. ~~Braucht Qwen ein eigenes venv?~~ **Entschieden 2026-11-12: ja, `.venv-qwen` mit 0.5.4.**
+   faster-qwen3-tts 0.3.2 (`qwen-tts`, transformers 4.57.3) hätte ins classic-venv gepasst. Gemessen
+   am PC, 48 Zeilen je Version, gleiche Seeds: rtf 0,314 (0.3.2) / 0,361 (0.5.4), erster Ton
+   0,37 / 0,48 s, WER 0,2 / 0,2 %, Sprecherähnlichkeit 0,728 / 0,755, VRAM 2,89 / 2,90 GB.
+   **Hörurteil User: 0.5.4 hörbar besser** → eigenes venv. (Testvenv `E:\TTSBench\venv_fq032`,
+   Ausgaben `qcmp_032`/`qcmp_054`.)
+3. ~~AMD~~ **Entschieden 2026-11-13: AMD zulassen** (ROCm Linux + `rocm_win`), als experimentell
+   markiert, **ohne CPU-Rückfall** — scheitert der Worker-Bau/Selbsttest, bricht der Start mit klarer
+   Meldung ab. Ein Bekannter des Users testet auf AMD-Hardware. DirectML/CPU/Intel: abgelehnt.
 
 ## 7. Risiken
 

@@ -51,10 +51,10 @@ def bootstrap(monkeypatch):
     monkeypatch.setattr(mod, "_run_uv", lambda args, *_a, **_k: calls.append([str(a) for a in args]))
     monkeypatch.setattr(mod, "_is_done", lambda _step: False)
     monkeypatch.setattr(mod, "_mark_done", lambda _step: None)
-    monkeypatch.setattr(mod, "_venv_python", lambda: Path("py"))
+    monkeypatch.setattr(mod, "_venv_python", lambda *_a: Path("py"))
     monkeypatch.setattr(mod, "_uv_path", lambda: Path("uv"))
     monkeypatch.setattr(mod.procutil, "run", lambda *_a, **_k: _Proc())
-    monkeypatch.setattr(mod, "_verify_venv", lambda *_a, **_k: None)
+    monkeypatch.setattr(mod, "_verify_group", lambda *_a, **_k: None)
     monkeypatch.setattr(mod.ndjson, "progress", lambda *_a, **_k: None)
     monkeypatch.setattr(mod.ndjson, "log", lambda *_a, **_k: None)
     mod._recorded_calls = calls
@@ -139,10 +139,11 @@ def test_torch_and_torchaudio_follow_the_backend_everywhere(bootstrap):
                 assert arg == "torchaudio==2.4.1"
 
 
-def test_both_engines_are_still_installed_on_directml(bootstrap):
-    """The torch override must not cost the engines it was meant to serve."""
-    bootstrap.step_deps(Config(), _dml_detection())
+@pytest.mark.parametrize("backend, package", [("f5", "f5-tts"), ("xtts", "coqui-tts")])
+def test_the_active_engine_is_still_installed_on_directml(bootstrap, backend, package):
+    """The torch override must not cost the engine it was meant to serve."""
+    bootstrap.step_deps(Config(tts_backend=backend), _dml_detection())
 
     flat = [arg for call in bootstrap._recorded_calls for arg in call]
-    assert "coqui-tts" in flat, "XTTS must still be installed"
-    assert str(WRAPPER_ROOT) in flat, "F5 must still be installed"
+    assert package in flat, f"{backend} must be installed"
+    assert str(WRAPPER_ROOT) in flat, "the wrapper itself must be installed"

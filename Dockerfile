@@ -61,7 +61,8 @@ COPY wrapper/src /src/wrapper/src
 
 # Order is load-bearing and mirrors bootstrap.step_deps:
 #   1. pinned torch from the backend-specific index
-#   2. BOTH engines in a SINGLE resolution (f5-tts via the wrapper project +
+#   2. ALL engines in a SINGLE resolution (f5-tts — named explicitly since the
+#      wrapper project no longer depends on it — +
 #      coqui-tts) with the transformers pin in the same resolve, so pip finds
 #      one mutually compatible set instead of two installs stomping each other
 #   3. MOSS-TTS-Nano from a pinned archive with --no-deps, BEFORE the re-pin:
@@ -72,7 +73,7 @@ COPY wrapper/src /src/wrapper/src
 #      torchaudio.load, which uses the bundled soundfile backend on 2.7.x)
 RUN pip install "torch==${TORCH_VERSION}" "torchaudio==${TORCHAUDIO_VERSION}" \
         --index-url "${TORCH_INDEX_URL}" \
- && pip install /src/wrapper coqui-tts "${TRANSFORMERS_CONSTRAINT}" "${DATASETS_CONSTRAINT}" \
+ && pip install /src/wrapper f5-tts coqui-tts "${TRANSFORMERS_CONSTRAINT}" "${DATASETS_CONSTRAINT}" \
  && pip install --no-deps "${MOSS_PACKAGE}" \
  && pip install ${MOSS_DEPS} \
  && pip install "${MOSS_ONNX_DEPS}" \

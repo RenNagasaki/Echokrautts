@@ -21,8 +21,8 @@ longer exists.)
 - **Pro Backend ein Starter-Paar** im Repo-Root, manuelle 1-Klick-Launcher: `start-f5tts.bat`/
   `start-f5tts.sh` (F5-TTS), `start-xtts.bat`/`start-xtts.sh` (XTTS-v2) und `start-moss.bat`/
   `start-moss.sh` (MOSS-TTS-Nano). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
-  bzw. `xtts` bzw. `moss` — der Bootstrap installiert eh ALLE Engines + alle Weights, der Starter wählt nur, welche der Worker-Pool beim Start lädt
-  (Umschalten = Neustart, kein Reinstall). Sie rufen die jeweiligen `wrapper/bootstrap/install_*`-
+  bzw. `xtts` bzw. `moss` — der Bootstrap installiert seit 2026-11-12 NUR diese Engine (F5: nur die aktive Sprache) und lädt bei
+  einem Wechsel nach (Umschalten = Neustart). Sie rufen die jeweiligen `wrapper/bootstrap/install_*`-
   Starter mit `--start --tts-backend <…>` auf (uv holen → installieren → servieren) und reichen
   Extra-Args durch (z.B. `--language en`). Die `.bat`-Varianten laufen in sichtbarem Fenster mit
   `pause` am Ende; die `.sh`-Varianten machen `exec` auf `install_linux.sh`. Unterschied zum C#-Host:
@@ -634,11 +634,27 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   nur hier steht, lässt sich wählen und bricht dann beim Start ab; eine, die nur dort steht, ist für
   Plugin-Nutzer unsichtbar.
 
-## Multi-backend (install all engines, select one at start)
-- **Install-all / select-at-start:** the bootstrap installs ALL THREE engines and ALL their weights
-  into the single `.venv`/`models`. `--tts-backend <f5|xtts|moss>` (config `tts_backend`, default `f5`) only
-  selects which engine the worker pool loads at startup — **switching is a restart, never a
-  reinstall.** `_default_factory` in `engine.py` picks `F5TTSWorker` vs `XTTSWorker` (XTTS imported
+## Multi-backend (lazy install: only the active engine, 2026-11-12)
+- **Lazy install** (Plan `docs/plans/qwen3-und-lazy-install.md`, Nutzerbeschwerde „Ordner zu groß“:
+  vorher ~6,6 GB venv + 11,6 GB Gewichte für jeden): `--tts-backend <f5|xtts|moss>` wählt, was
+  installiert UND geladen wird; ein Wechsel ist ein Neustart, der Fehlendes nachinstalliert.
+  - **venv-Gruppen** (`EngineSpec.group`): `classic` = f5/xtts/moss im historischen `.venv` (alte
+    Installationen bleiben gültig); andere Gruppen → `.venv-<gruppe>` (Qwen braucht transformers 5).
+    Der Server läuft im venv der aktiven Engine (`step_serve`).
+  - **Marker:** `deps-<gruppe>` (venv + Fundament torch/transformers), `engine-<id>` (Paket
+    importierbar), `model-<id>` bzw. `model-f5-<sprache>`. `_migrate_legacy_markers` übersetzt das
+    alte `deps.done`/`model.done` (alles installiert) beim ersten Start.
+  - **`step_deps`:** Fundament kaputt → venv neu (alle Engine-Marker der Gruppe weg); sonst jede als
+    installiert markierte Engine prüfen + aktive ergänzen, **in place** nachinstallieren
+    (`_install_engines(…, engine_ids)`: torch → Wrapper+transformers-Pin → Engines → torch-Re-Pin →
+    torchcodec raus → Extras), danach ALLE Engines der Gruppe verifizieren. Eine (neu)installierte
+    Engine verliert ihren Modell-Marker (Download läuft idempotent erneut).
+  - Je Engine `ENGINE_INSTALLERS`/`ENGINE_VERIFIERS` im Bootstrap (Test: Schlüssel == KNOWN_BACKENDS).
+    `f5-tts` steht NICHT mehr in `pyproject.toml` (sonst zöge jede Installation F5) — das
+    Dockerfile nennt es deshalb ausdrücklich. MOSS braucht transformers, deklariert es aber nicht
+    (`--no-deps`) → der transformers-Pin wird im Basisschritt installiert, nicht nur als Constraint.
+  - Aufräumen nicht mehr genutzter Gewichte macht **nur der User von Hand** (Entscheidung 2026-11-12).
+- (Historisch) `--tts-backend` (config `tts_backend`, default `f5`) selects the engine. `_default_factory` in `engine.py` picks `F5TTSWorker` vs `XTTSWorker` (XTTS imported
   lazily). Bootstrap forwards the choice via `F5W_TTS_BACKEND`; `/health` reports `tts_backend`.
 - **XTTS-v2 (Coqui)** — natively multilingual (en/de/fr/ja), clones from the reference sample
   **without a transcript** (so `ref_text`/ASR is unused; `XTTSWorker.transcribe` returns `""`).
@@ -655,9 +671,8 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   (its `infer()` returns a whole clip). The HTTP contract is unchanged — just smaller, more frequent
   PCM parts. **Live-verified (2026-07-01):** a 9 s German clip streamed as 10 chunks with
   first-audio at ~2.4 s vs ~5.9 s total.
-- **Deps install (`step_deps`):** one `uv pip install <wrapper_root> coqui-tts <transformers_pin>` —
-  a SINGLE resolution so uv finds one mutually-compatible set for f5-tts + coqui-tts (or fails
-  loudly), instead of two sequential installs stomping shared deps. The torch re-pin +
+- **Deps install (`step_deps`):** (bis 2026-11-12 EINE Auflösung für f5-tts + coqui-tts; seit dem
+  Lazy-Install je Engine ein Aufruf, jeweils mit dem transformers-Pin.) The torch re-pin +
   torchcodec-uninstall + `_verify_torch` + `_verify_transformers` guards run afterwards, so any torch
   or transformers drift fails loudly instead of freezing a broken venv. `step_model` downloads F5
   (all langs) then XTTS-v2.
@@ -672,10 +687,7 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   against pinned torch 2.7.0+cu128; all 4 F5 models load; XTTS-v2 downloads, loads (18.5 s), and
   **synthesizes German** (15.3 s audio in 8.4 s, float32 24 kHz). The only blocker was the
   transformers 5.x issue above, now pinned.
-- **Migrating an existing F5-only install:** `.state/deps.done` + `model.done` predate the two-engine
-  install, so coqui-tts + XTTS-v2 are NOT present yet. Delete both markers and re-run `start.bat` to
-  install both engines (rebuilds the venv via `uv venv --clear` — a one-time cost; F5 reinstalled
-  too). Then `start.bat --tts-backend xtts` serves XTTS. **On the AllTalk checkout
+- **On the AllTalk checkout
   (`C:\alltalk_tts\echokrautts`) the venv was hot-patched** (`transformers==4.57.6`) after its first
   install hit the 5.x bug, so XTTS already works there without a full rebuild.
 
