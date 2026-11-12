@@ -119,6 +119,19 @@ def log_once(message: str, level: str = "info") -> None:
     log(message, level=level)
 
 
+def warn_ignored_speed(engine_name: str, speed: float) -> None:
+    """Say once that ``speed`` does nothing for an engine without that parameter.
+
+    Silently ignoring a value the caller set would look like a wrapper bug from
+    the outside, and logging it per request would drown the log.
+    """
+    if speed != 1.0:
+        log_once(
+            f"{engine_name} kennt keinen speed-Parameter — der Wert wird ignoriert",
+            level="warning",
+        )
+
+
 def reset_log_once() -> None:
     """Forget what :func:`log_once` has already emitted (tests only)."""
     with _lock:

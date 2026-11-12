@@ -20,7 +20,7 @@ longer exists.)
 ## One-Click-Starter (Repo-Root)
 - **Pro Backend ein Starter-Paar** im Repo-Root, manuelle 1-Klick-Launcher: `start-f5tts.bat`/
   `start-f5tts.sh` (F5-TTS), `start-xtts.bat`/`start-xtts.sh` (XTTS-v2) und `start-moss.bat`/
-  `start-moss.sh` (MOSS-TTS-Nano). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
+  `start-moss.sh` (MOSS-TTS-Nano), `start-qwen-0.6b.*` / `start-qwen-1.7b.*` (Qwen3-TTS). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
   bzw. `xtts` bzw. `moss` — der Bootstrap installiert seit 2026-11-12 NUR diese Engine (F5: nur die aktive Sprache) und lädt bei
   einem Wechsel nach (Umschalten = Neustart). Sie rufen die jeweiligen `wrapper/bootstrap/install_*`-
   Starter mit `--start --tts-backend <…>` auf (uv holen → installieren → servieren) und reichen
@@ -195,6 +195,23 @@ longer exists.)
     der PyTorch-Weg `(2, N)`.
   - **Die GPU ist für MOSS gemessen LANGSAMER als die CPU** (115–123 gegen 95,5 ms/Frame, dtype fast
     egal) — die Zeit geht in Aufrufe, nicht in Rechnung. Der ONNX-Worker ist deshalb CPU-fest.
+- `src/qwen_backend.py` — **Qwen3-TTS über faster-qwen3-tts 0.5.4 (CUDA-Graphs), Engines `qwen-0.6b` /
+  `qwen-1.7b`, ein Backend** (2026-11-13, Plan `docs/plans/qwen3-und-lazy-install.md`). Eigene
+  venv-Gruppe `.venv-qwen` (transformers **==5.15.1**; 5.22 bricht den Tokenizer-Encoder; coqui
+  braucht <5). Darf NICHTS aus den klassischen Engines importieren. `QwenWorker`: nur `device=="cuda"`
+  (ROCm meldet sich so), `warmup()` im Konstruktor, Stimm-Prompt SELBST gebaut
+  (`model.model.create_voice_clone_prompt(ref_audio=(array,sr), ref_text)`, ICL + 0,5 s Stille, xvec
+  ohne) und als `voice_clone_prompt=` übergeben — bitgleich zum Pfad-Weg der Bibliothek, Kodieren
+  0,03 s; LRU-Cache je Worker (Datei: Pfad+mtime+Text+xvec, Inline: voice_id). Kein `ref_text` →
+  xvec-Rückfall + `log_once`. `transcribe()` = Whisper (`asr.py`) für den Sidecar-Fallback.
+  Gewichte per `snapshot_download(local_dir=models/qwen/<repo>)`. `EngineSpec.gpu_backends`
+  (`cuda`/`rocm`/`rocm_win`): Bootstrap lehnt andere Geräte VOR dem Download ab
+  (`engines.unsupported_device_reason`), die Engine baut auf fragilen Geräten NICHT auf die CPU um,
+  sondern bricht ab. **`_prime()`**: eine Wegwerf-Zeile beim Start — ohne sie brauchte die ERSTE echte
+  Anfrage 1,6–8 s bis zum ersten Ton (Kernel-Nachladen), mit ihr 0,44 s. **Live Windows (5090,
+  `tools/windows-test.sh qwen-0.6b qwen-1.7b`, 2026-11-13):** Start bis `ready` ~11 s, warm erster Ton
+  0,30 s, rtf 0,25–0,30 (0.6B) / 0,27–0,29 (1.7B); `.venv-qwen` 6,2 GB, Gewichte 2,3 + 4,5 GB.
+  VRAM 4,2 GB (1.7B ~4,9), **GPU-Auslastung 93 %** (XTTS 26 %) — Spieltest offen. AMD erlaubt, ungetestet.
 - `src/moss_common.py` — `MossWorkerBase`: was BEIDE MOSS-Laufzeiten teilen (`transcribe`, `infer`,
   `self_test`, `warn_unsupported_speed`, `DEFAULT_SAMPLE_RATE`). Eine Basisklasse und kein Hilfsmodul,
   weil es Protokoll-METHODEN sind, die die Engine am Worker-Objekt nachschlaegt.
@@ -602,7 +619,9 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   "engines": [
     { "id": "xtts", "name": "XTTS", "minVersion": "0.0.0.1" },
     { "id": "f5",   "name": "F5",   "minVersion": "0.0.0.1" },
-    { "id": "moss", "name": "MOSS", "minVersion": "0.0.1.0" }
+    { "id": "moss", "name": "MOSS", "minVersion": "0.0.1.0" },
+    { "id": "qwen-0.6b", "name": "Qwen 0.6B", "description": "…", "minVersion": "0.0.1.9" },
+    { "id": "qwen-1.7b", "name": "Qwen 1.7B", "description": "…", "minVersion": "0.0.1.9" }
   ]
 }
 ```
@@ -610,6 +629,9 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
 - **Im Wrapper liest sie NIEMAND.** Sie ist ein reines Veröffentlichungs-Artefakt für das Plugin und
   liegt deshalb im Repo-Root, nicht unter `wrapper/`. Sie ist auch **nicht Teil des Release-Archivs**
   (`build-release-zip.py` packt nur `wrapper/`) — das Plugin holt sie über `raw.githubusercontent`.
+- **`version` bleibt 1**, auch beim Hinzufügen von `description`: das Plugin
+  (`TtsEngineCatalogService.ExpectedVersion = 1`) verwirft jede andere Version und fiele auf seine
+  eingebettete Kopie zurück — ohne die neue Engine. `description` (englisch) kennt es bereits.
 - **`id`** ist exakt der Wert von `--tts-backend`. Das Plugin speichert ihn wörtlich in seiner
   Konfiguration und reicht ihn durch — ein Tippfehler startet den Wrapper mit einer Engine, die es
   nicht gibt.

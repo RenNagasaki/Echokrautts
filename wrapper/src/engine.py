@@ -298,6 +298,14 @@ def _default_factory(config: Config) -> WorkerFactory:
 
         return make_xtts
 
+    if engines.spec_for(config.tts_backend).group == engines.QWEN_GROUP:
+        def make_qwen(worker_id: int, device: str) -> WorkerProtocol:
+            from .qwen_backend import QwenWorker  # lazy: faster-qwen3-tts / transformers 5
+
+            return QwenWorker(config, device)
+
+        return make_qwen
+
     if config.tts_backend == "moss":
         def make_moss(worker_id: int, device: str) -> WorkerProtocol:
             # Two runtimes, same weights: ONNX is ~2.5x faster on the CPU and
@@ -450,6 +458,15 @@ class Engine:
                 except Exception as exc:  # noqa: BLE001 — any init failure means "no GPU here"
                     # e.g. HIP/DirectML refusing the device outright.
                     reason = f"worker init failed: {exc}"
+                if reason and engines.spec_for(self._config.tts_backend).gpu_backends:
+                    # An engine without a CPU path (Qwen: CUDA graphs) must not be
+                    # "rescued" onto the CPU — it would run, unusably slowly, and
+                    # look like the wrapper's fault. Say what failed instead.
+                    raise RuntimeError(
+                        f"{engines.spec_for(self._config.tts_backend).name} konnte auf "
+                        f"{device}/{self.backend} nicht starten ({reason}). Diese Engine "
+                        "läuft nicht auf der CPU — wähle XTTS, F5 oder MOSS."
+                    )
                 if reason:
                     ndjson.log(
                         f"{device}/{self.backend} {reason}; worker {i} falling back to CPU",

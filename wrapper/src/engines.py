@@ -33,10 +33,22 @@ class EngineSpec:
     optional_model_modules: tuple[str, ...] = ()
     """Further downloads whose failure is NOT fatal (MOSS's ONNX graphs: without
     them the engine falls back to its slower PyTorch runtime and says so)."""
+    gpu_backends: tuple[str, ...] = ()
+    """Detection backends (``gpu_detect.Detection.backend``) the engine can run
+    on; empty = any, CPU included. A non-empty list also means NO CPU fallback:
+    the bootstrap refuses the install up front, and a GPU worker that fails to
+    build stops the server instead of quietly rebuilding on the CPU — where
+    such an engine would be unusably slow."""
 
 
 CLASSIC_GROUP = "classic"
 """f5 + xtts + moss: transformers >=4.57,<5 (coqui needs <5), the historical ``.venv``."""
+QWEN_GROUP = "qwen"
+"""Qwen3-TTS: faster-qwen3-tts needs transformers 5 → its own ``.venv-qwen``."""
+
+# CUDA graphs need a CUDA device. ROCm reports itself as one; whether the graphs
+# capture under HIP is untested — allowed as experimental (user, 2026-11-13).
+_QWEN_GPUS = ("cuda", "rocm", "rocm_win")
 
 ENGINES: dict[str, EngineSpec] = {
     spec.id: spec
@@ -47,6 +59,8 @@ ENGINES: dict[str, EngineSpec] = {
             "moss", "MOSS-TTS-Nano", CLASSIC_GROUP, "src.moss_backend",
             optional_model_modules=("src.moss_onnx_backend",),
         ),
+        EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
+        EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
     )
 }
 
@@ -58,6 +72,16 @@ GROUPS: tuple[str, ...] = tuple(dict.fromkeys(spec.group for spec in ENGINES.val
 def engines_in(group: str) -> list[EngineSpec]:
     """Every engine that lives in venv group ``group``, in registry order."""
     return [spec for spec in ENGINES.values() if spec.group == group]
+
+
+def unsupported_device_reason(spec: EngineSpec, backend: str) -> str | None:
+    """Why ``spec`` cannot run on detection ``backend`` — None when it can."""
+    if not spec.gpu_backends or backend in spec.gpu_backends:
+        return None
+    return (
+        f"{spec.name} braucht eine NVIDIA-Grafikkarte (AMD mit ROCm experimentell); "
+        f"erkannt wurde '{backend}'. Wähle XTTS, F5 oder MOSS."
+    )
 
 
 def spec_for(backend: str) -> EngineSpec:

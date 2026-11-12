@@ -276,6 +276,37 @@ class Config:
     # codes) kept PER WORKER for inline references, least recently used out.
     # 0 = no cache. A conversation reuses one voice, so a handful is plenty.
     inline_ref_cache_size: int = 16
+    # --- Qwen3-TTS (faster-qwen3-tts, CUDA graphs; plan qwen3-und-lazy-install.md)
+    # Engine id -> HuggingFace repo. Two engines, one backend: the ids are what
+    # the plugin stores (`--tts-backend qwen-0.6b` / `qwen-1.7b`).
+    qwen_models: dict = field(
+        default_factory=lambda: {
+            "qwen-0.6b": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+            "qwen-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        }
+    )
+    # Whole text as input up front (user default 2026-11-12). Affects only the
+    # TEXT side: the audio still streams (measured: first audio 0.28 s, 13 parts
+    # per long sentence).
+    qwen_non_streaming_mode: bool = True
+    # Speaker embedding only, no in-context reference (needs no ref_text, sounds
+    # less like the reference). Also the automatic fallback when a request has
+    # no transcript at all.
+    qwen_xvec_only: bool = False
+    # Library default 0.9; the user's offered alternative is 0.7 (calmer).
+    qwen_temperature: float = 0.9
+    # Codec frames per streamed part (12 = the measured setup).
+    qwen_chunk_size: int = 12
+    # Pins as data. faster-qwen3-tts >= 0.4 needs transformers 5 (hence its own
+    # venv group, `.venv-qwen`); 0.5.4 sounded better than the transformers-4
+    # line 0.3.2 in the user's A/B (2026-11-12). 5.22 breaks the tokenizer
+    # encoder (`Qwen3TTSTokenizerV2Encoder.upsample`), so the pin is exact.
+    qwen_install: dict = field(
+        default_factory=lambda: {
+            "packages": ["faster-qwen3-tts==0.5.4"],
+            "transformers": "transformers==5.15.1",
+        }
+    )
     allowed_sample_ext: list[str] = field(
         default_factory=lambda: [".wav", ".flac", ".mp3"]
     )
@@ -336,9 +367,10 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         "moss_max_new_frames",
         "moss_onnx_threads",
         "inline_ref_cache_size",
+        "qwen_chunk_size",
     ):
         return int(raw)
-    if name in ("vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds"):
+    if name in ("vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds", "qwen_temperature"):
         return float(raw)
     if name in (
         "asr_for_missing_ref_text",
@@ -346,6 +378,8 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         "voicepack_auto_download",
         "moss_stream",
         "trust_forwarded_for",
+        "qwen_non_streaming_mode",
+        "qwen_xvec_only",
     ):
         low = raw.lower()
         if low in _BOOL_TRUE:
@@ -355,7 +389,7 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         raise ValueError(f"invalid bool for {name}: {raw!r}")
     if name == "allowed_sample_ext":
         return [s.strip() for s in raw.split(",") if s.strip()]
-    if name in ("languages", "rocm_windows", "moss_install", "moss_onnx_install"):
+    if name in ("languages", "rocm_windows", "moss_install", "moss_onnx_install", "qwen_models", "qwen_install"):
         return json.loads(raw)
     if name in ("api_key", "hf_endpoint", "torch_index_override"):
         return None if raw == "" or raw.lower() == "null" else raw

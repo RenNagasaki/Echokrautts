@@ -12,7 +12,7 @@
   Windows PowerShell 5.1 compatible.
 #>
 param(
-    [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss")] [string] $Backend,
+    [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss", "qwen-0.6b", "qwen-1.7b")] [string] $Backend,
     [int]    $Port           = 8765,
     [int]    $ReadyMinutes   = 120,
     [string] $ExpectBackend  = "",   # detection.json "backend", e.g. "cuda"; empty = don't check
@@ -133,6 +133,21 @@ try {
     $seconds = ($bytes.Length - 44) / (2.0 * $rate)
     Write-Host ("   {0:N2} s audio at {1} Hz in {2:N1} s" -f $seconds, $rate, $sw.Elapsed.TotalSeconds)
     if ($seconds -lt 0.5) { Fail "audio too short ($seconds s)" }
+
+    # Warm requests, same voice: the first one pays for lazy init and the voice's
+    # conditioning (cached afterwards). The engine logs first/rtf/parts per
+    # request ("tts request done") into the NDJSON log copied to windows-test-out.
+    Step "POST /tts x2 (warm, same voice)"
+    foreach ($text in @("Hört mir gut zu, denn ich sage es nur einmal.",
+                        "Hinter dem Wasserfall liegt ein Gang, der tief unter den Berg führt. Folgt immer dem kalten Luftzug und rührt nichts an, was glänzt.")) {
+        $warm = @{ sample = $sample; text = $text; language = "de"; format = "wav" } | ConvertTo-Json
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/tts" -ContentType "application/json; charset=utf-8" `
+            -Body ([Text.Encoding]::UTF8.GetBytes($warm)) -TimeoutSec 1800
+        $sw.Stop()
+        $len = $r.RawContentLength
+        Write-Host ("   {0:N2} s audio in {1:N1} s" -f (($len - 44) / (2.0 * $rate)), $sw.Elapsed.TotalSeconds)
+    }
 
     Step "OK"
 } finally {

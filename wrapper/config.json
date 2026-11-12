@@ -59,6 +59,18 @@
   "asr_for_missing_ref_text": true,
   "inline_ref_max_seconds": 15.0,
   "inline_ref_cache_size": 16,
+  "qwen_models": {
+    "qwen-0.6b": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+    "qwen-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+  },
+  "qwen_non_streaming_mode": true,
+  "qwen_xvec_only": false,
+  "qwen_temperature": 0.9,
+  "qwen_chunk_size": 12,
+  "qwen_install": {
+    "packages": ["faster-qwen3-tts==0.5.4"],
+    "transformers": "transformers==5.15.1"
+  },
   "allowed_sample_ext": [".wav", ".flac", ".mp3"],
   "hf_endpoint": null,
   "torch_index_override": null,

@@ -275,7 +275,7 @@ def _foundation_problem(group: str, config, torch_version: str) -> str | None:
     py = _venv_python(group)
     if not py.exists():
         return "venv fehlt"
-    return _problem_of(_verify_foundation, str(py), config, torch_version)
+    return _problem_of(_verify_foundation, str(py), config, torch_version, group)
 
 
 def _engine_problem(engine_id: str, py: str, config) -> str | None:
@@ -528,8 +528,9 @@ def _install_engines(config, det, py: str, engine_ids: list[str], index: int, st
     # /asr-check needs it under every engine. The pin rides along with EVERY
     # engine install below, so a later addition cannot move it either.
     ndjson.progress(index, TOTAL_STEPS, step, "Installiere Wrapper-Abhängigkeiten …", percent=30)
+    group = engines.spec_for(engine_ids[0]).group
     _run_uv(
-        ["pip", "install", "--python", py, str(WRAPPER_ROOT), config.transformers_constraint],
+        ["pip", "install", "--python", py, str(WRAPPER_ROOT), _group_transformers(config, group)],
         index, step,
     )
 
@@ -590,6 +591,25 @@ def _install_xtts(config, py: str, index: int, step: str) -> None:
     )
 
 
+def _install_qwen(config, py: str, index: int, step: str) -> None:
+    # faster-qwen3-tts (CUDA graphs) with ITS transformers pin in the same
+    # resolution — the group's reason to exist: >= 5.15.1 (qwen-tts-hf), and 5.22
+    # breaks the tokenizer encoder, hence exact.
+    spec = config.qwen_install or {}
+    _run_uv(
+        ["pip", "install", "--python", py,
+         *[str(p) for p in spec.get("packages") or []], _group_transformers(config, engines.QWEN_GROUP)],
+        index, step,
+    )
+
+
+def _group_transformers(config, group: str) -> str:
+    """The transformers requirement every install into ``group`` carries."""
+    if group == engines.QWEN_GROUP:
+        return str(config.qwen_install["transformers"])
+    return config.transformers_constraint
+
+
 def step_deps(config, det: gpu_detect.Detection) -> None:
     """Make sure the ACTIVE engine is installed and works — and nothing more.
 
@@ -600,6 +620,11 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     """
     index, step = 4, "deps"
     spec = engines.spec_for(config.tts_backend)
+    # Before a single byte is downloaded: Qwen on a machine without a usable
+    # GPU would be gigabytes for an engine that cannot run there.
+    reason = engines.unsupported_device_reason(spec, det.backend)
+    if reason:
+        raise FatalError(reason)
     group = spec.group
     torch_version = det.torch_version or config.torch_version
     py = str(_venv_python(group))
@@ -629,7 +654,7 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
         _install_engines(config, det, py, todo, index, step)
         # Everything this venv claims to hold, not just what was added: a
         # new engine's resolution can move a package an older one needed.
-        _verify_group(py, config, torch_version, sorted(set(installed) | set(todo)))
+        _verify_group(py, config, torch_version, sorted(set(installed) | set(todo)), group)
         _mark_done(_deps_marker(group))
         _mark_engines_installed(todo)
         ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten ergänzt", done=True)
@@ -656,7 +681,7 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     # Verify BEFORE marking done: an engine's resolution can leave a PyPI CPU
     # torch + torchcodec behind, which loads fine and crashes on the first
     # ``torchaudio.load``. Fail loudly so no marker caches a broken venv.
-    _verify_group(py, config, torch_version, [spec.id])
+    _verify_group(py, config, torch_version, [spec.id], group)
     _mark_done(_deps_marker(group))
     _mark_engines_installed([spec.id])
     ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten installiert", done=True)
@@ -766,32 +791,62 @@ def _verify_moss_onnx(py: str, config) -> None:
         )
 
 
-def _verify_foundation(py: str, config, torch_version: str) -> None:
-    """The group-wide assertions: pinned torch without torchcodec, transformers
-    inside the classic pin (XTTS's ``isin_mps_friendly`` is the canary)."""
+def _verify_foundation(py: str, config, torch_version: str, group: str = engines.CLASSIC_GROUP) -> None:
+    """The group-wide assertions: pinned torch without torchcodec, and the
+    group's transformers — classic: still below 5 (XTTS's ``isin_mps_friendly``
+    is the canary); qwen: exactly the pinned 5.x."""
     _verify_torch(py, config, expected_version=torch_version)
-    _verify_transformers(py)
+    if group == engines.QWEN_GROUP:
+        _verify_transformers_version(py, _group_transformers(config, group))
+    else:
+        _verify_transformers(py)
 
 
-def _verify_group(py: str, config, torch_version: str, engine_ids: list[str]) -> None:
+def _verify_transformers_version(py: str, requirement: str) -> None:
+    """Assert an exact ``transformers==X`` pin held (other forms are not checked)."""
+    if "==" not in requirement:
+        return
+    expected = requirement.split("==", 1)[1].strip()
+    proc = procutil.run([py, "-c", "import transformers; print(transformers.__version__)"])
+    found = (proc.stdout or "").strip().splitlines()[-1:] if proc.returncode == 0 else []
+    if found != [expected]:
+        raise FatalError(
+            f"transformers verification failed: expected {expected}, found "
+            f"{found[0] if found else (proc.stderr or '').strip()[-200:]}. Wird neu gebaut."
+        )
+
+
+def _verify_group(
+    py: str, config, torch_version: str, engine_ids: list[str], group: str = engines.CLASSIC_GROUP
+) -> None:
     """Every install assertion for a venv and the engines it holds — raises.
 
     Runs before any marker is written, so a bad resolve is never cached.
     """
-    _verify_foundation(py, config, torch_version)
+    _verify_foundation(py, config, torch_version, group)
     for engine_id in engine_ids:
         ENGINE_VERIFIERS[engine_id](py, config)
 
 
-def _verify_xtts(py: str, config) -> None:
-    """Assert coqui's XTTS model code imports (what the worker loads first)."""
-    proc = procutil.run([py, "-c", "from TTS.tts.models.xtts import Xtts"])
+def _verify_import(py: str, label: str, statement: str) -> None:
+    """Assert ``statement`` runs in the venv; the failure carries the real error."""
+    proc = procutil.run([py, "-c", statement])
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
         raise FatalError(
-            "xtts verification failed: " + " | ".join(tail) + ". "
+            f"{label} verification failed: " + " | ".join(tail) + ". "
             "Wird beim naechsten Start nachinstalliert."
         )
+
+
+def _verify_xtts(py: str, config) -> None:
+    """Assert coqui's XTTS model code imports (what the worker loads first)."""
+    _verify_import(py, "xtts", "from TTS.tts.models.xtts import Xtts")
+
+
+def _verify_qwen(py: str, config) -> None:
+    """Assert faster-qwen3-tts imports (it pulls qwen-tts-hf + transformers 5)."""
+    _verify_import(py, "qwen", "from faster_qwen3_tts import FasterQwen3TTS")
 
 
 def _verify_moss_all(py: str, config) -> None:
@@ -873,8 +928,14 @@ def _verify_transformers(py: str) -> None:
 # Per engine: how it is installed into its group's venv, and how that install
 # is proven to work. Keys must be exactly ``engines.KNOWN_BACKENDS`` (a test
 # holds them to it).
-ENGINE_INSTALLERS = {"f5": _install_f5, "xtts": _install_xtts, "moss": _install_moss}
-ENGINE_VERIFIERS = {"f5": _verify_f5, "xtts": _verify_xtts, "moss": _verify_moss_all}
+ENGINE_INSTALLERS = {
+    "f5": _install_f5, "xtts": _install_xtts, "moss": _install_moss,
+    "qwen-0.6b": _install_qwen, "qwen-1.7b": _install_qwen,
+}
+ENGINE_VERIFIERS = {
+    "f5": _verify_f5, "xtts": _verify_xtts, "moss": _verify_moss_all,
+    "qwen-0.6b": _verify_qwen, "qwen-1.7b": _verify_qwen,
+}
 
 
 def _popen_forward(cmd: list[str], env: dict) -> int:

@@ -27,7 +27,7 @@ for a in "$@"; do
         --keep) KEEP=1 ;;
         --cold) COLD=1 ;;
         --no-wake) WAKE=0 ;;
-        xtts|f5|moss) ENGINES+=("$a") ;;
+        xtts|f5|moss|qwen-0.6b|qwen-1.7b) ENGINES+=("$a") ;;
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "Unbekanntes Argument: $a" >&2; exit 2 ;;
     esac

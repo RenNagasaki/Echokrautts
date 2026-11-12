@@ -91,15 +91,5 @@ class MossWorkerBase:
         return selftest.run(self)
 
     def warn_unsupported_speed(self, speed: float) -> None:
-        """Say once that ``speed`` does nothing here.
-
-        MOSS has no equivalent parameter. Silently ignoring a value the caller
-        set would look like a wrapper bug from the outside, and logging it per
-        request would drown the log — the worker pool builds several workers and
-        the line states a fact about the process, not about the request.
-        """
-        if speed != 1.0:
-            ndjson.log_once(
-                "MOSS-TTS-Nano kennt keinen speed-Parameter — der Wert wird ignoriert",
-                level="warning",
-            )
+        """MOSS has no equivalent parameter (see :func:`ndjson.warn_ignored_speed`)."""
+        ndjson.warn_ignored_speed("MOSS-TTS-Nano", speed)

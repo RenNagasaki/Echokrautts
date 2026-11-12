@@ -26,6 +26,8 @@ using it commercially; `GET /health` reports it.
 | XTTS-v2 | en/de/fr/ja (+13 more) | [`coqui/XTTS-v2`](https://huggingface.co/coqui/XTTS-v2) | Coqui Public Model License (CPML) 1.0.0 — see [`licenses/XTTS-v2-CPML.txt`](licenses/XTTS-v2-CPML.txt) |
 | MOSS-TTS-Nano (0.1B) | en/de/fr/ja (+15 more) | [`OpenMOSS-Team/MOSS-TTS-Nano`](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano) | **Apache-2.0** — *not* restricted to non-commercial use |
 | MOSS Audio Tokenizer Nano | (codec, all languages) | [`OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano`](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano) | **Apache-2.0** — required alongside the model |
+| Qwen3-TTS 0.6B Base (incl. its 12 Hz speech tokenizer) | en/de/fr/ja/zh/ko/es/it/pt/ru | [`Qwen/Qwen3-TTS-12Hz-0.6B-Base`](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) | **Apache-2.0** — *not* restricted to non-commercial use |
+| Qwen3-TTS 1.7B Base (incl. its 12 Hz speech tokenizer) | same | [`Qwen/Qwen3-TTS-12Hz-1.7B-Base`](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) | **Apache-2.0** |
 
 **CPML note:** Coqui Inc. shut down in January 2024, so there is currently no vendor to sell an XTTS
 commercial license — treat XTTS-v2 as strictly non-commercial. The full CPML text is vendored at
@@ -48,6 +50,9 @@ coqui-tts in one resolution; MOSS separately with `--no-deps` from a pinned GitH
 | [`numpy`](https://github.com/numpy/numpy) | arrays / PCM conversion | BSD-3-Clause |
 | [`pydantic`](https://github.com/pydantic/pydantic) | request models | MIT |
 | [`huggingface_hub`](https://github.com/huggingface/huggingface_hub) | model download (pulled transitively) | Apache-2.0 |
+| [`faster-qwen3-tts`](https://github.com/andimarafioti/faster-qwen3-tts) | Qwen backend engine (CUDA graphs; own venv `.venv-qwen`) | MIT |
+| [`qwen-tts-hf`](https://github.com/andimarafioti/Qwen3-TTS/tree/distribution/qwen-tts-hf) | Qwen3-TTS model code ported to transformers 5 (pulled by faster-qwen3-tts) | Apache-2.0 |
+| [`transformers`](https://github.com/huggingface/transformers) | model framework (4.57.x in `.venv`, 5.15.1 in `.venv-qwen`) | Apache-2.0 |
 
 ## Tooling (not installed into the venv)
 
@@ -57,14 +62,15 @@ coqui-tts in one resolution; MOSS separately with `--no-deps` from a pinned GitH
 | [`sentencepiece`](https://github.com/google/sentencepiece) | tokenizer MOSS needs | Apache-2.0 |
 | [`uv`](https://github.com/astral-sh/uv) | fetched by the bootstrap to create the venv / install deps | Apache-2.0 OR MIT |
 
-## Note on the three engines
+## Note on the engines
 
 - **f5-tts code is MIT** (permissive) but its **model weights are CC-BY-NC** — the two are separate.
   You may use the f5-tts code commercially; the weights only non-commercially.
 - **coqui-tts code is MPL-2.0** (permissive, file-level copyleft) but the **XTTS-v2 weights are
   CPML** (non-commercial). Same split.
-- **MOSS-TTS-Nano is Apache-2.0 for both code and weights** — no such split, and the only engine
-  here whose output carries no non-commercial restriction.
+- **MOSS-TTS-Nano is Apache-2.0 for both code and weights** — no such split.
+- **Qwen3-TTS weights are Apache-2.0**, the engine code MIT/Apache-2.0 — no split either.
 
 For F5 and XTTS the *weights* — and therefore any synthesized audio — are the binding
-non-commercial constraint for typical use of this wrapper; `--tts-backend moss` avoids it entirely.
+non-commercial constraint for typical use of this wrapper; `--tts-backend moss`, `qwen-0.6b` and
+`qwen-1.7b` avoid it entirely.

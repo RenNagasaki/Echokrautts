@@ -118,6 +118,11 @@ def _request_languages(config: Config) -> Optional[frozenset]:
         from .moss_backend import MOSS_LANGUAGES
 
         return MOSS_LANGUAGES
+    spec = engines.ENGINES.get(config.tts_backend)
+    if spec is not None and spec.group == engines.QWEN_GROUP:
+        from .qwen_backend import QWEN_LANGUAGES
+
+        return QWEN_LANGUAGES
     return None
 
 

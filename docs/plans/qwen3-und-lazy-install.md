@@ -1,6 +1,6 @@
 # Qwen3-TTS als Engine + Lazy-Install (nur aktive Engine installieren)
 
-Stand 2026-11-12 · Status: **alle Fragen entschieden (§6); Phasen 1–2 umgesetzt**
+Stand 2026-11-12 · Status: **alle Fragen entschieden (§6); Phasen 1–4 umgesetzt (Wrapper), Phase 5 (Plugin/Installer, Spieltest) offen**
 
 Zwei WORKLOG-Doings, bewusst zusammen geplant, weil Qwen ohne die Lazy-Install-Mechanik nicht
 einbaubar ist (eigenes venv) und die Lazy-Install-Mechanik ohne eine zweite venv-Gruppe nur halb

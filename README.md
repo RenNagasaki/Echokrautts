@@ -23,6 +23,10 @@ start-xtts.bat         # Windows, XTTS-v2 backend
 ./start-xtts.sh        # Linux/macOS, XTTS-v2 backend
 start-moss.bat         # Windows, MOSS-TTS-Nano backend
 ./start-moss.sh        # Linux/macOS, MOSS-TTS-Nano backend
+start-qwen-0.6b.bat    # Windows, Qwen3-TTS 0.6B (NVIDIA; AMD/ROCm experimental)
+./start-qwen-0.6b.sh   # Linux, Qwen3-TTS 0.6B
+start-qwen-1.7b.bat    # Windows, Qwen3-TTS 1.7B (more VRAM, sounds better)
+./start-qwen-1.7b.sh   # Linux, Qwen3-TTS 1.7B
 ```
 
 The launcher picks (via `--tts-backend f5` / `xtts` / `moss`) which engine is installed and
@@ -394,8 +398,9 @@ built-in ASR and cached. The `xtts` backend needs no transcript (it clones from 
 
 ## TTS backends
 
-The wrapper ships three interchangeable engines. A process loads **one** at startup, selected by
-`tts_backend` (config) or `--tts-backend <f5|xtts|moss>` (default `f5`). An unrecognised value is
+The wrapper ships four interchangeable engines (Qwen in two sizes). A process loads **one** at
+startup, selected by `tts_backend` (config) or `--tts-backend <f5|xtts|moss|qwen-0.6b|qwen-1.7b>`
+(default `f5`). An unrecognised value is
 rejected at startup with the list of valid names, rather than quietly running F5. `GET /health` reports
 the active backend. Switching is a restart that installs the newly selected engine if it is missing.
 
@@ -403,13 +408,28 @@ the active backend. Switching is a restart that installs the newly selected engi
 |---------|-------|----------------------|-------|
 | `f5`   | F5-TTS finetunes (per language) | needed — from a sidecar `.txt`, the request's `ref_text`, or auto-transcribed via F5's built-in ASR | code MIT, weights CC-BY-NC |
 | `xtts` | Coqui XTTS-v2 (one multilingual model) | **not needed** — clones from the audio alone | code MPL-2.0, weights CPML (non-commercial) |
-| `moss` | MOSS-TTS-Nano 0.1B (one multilingual model, 19 languages) | **not needed** — clones from the audio alone | code **and weights Apache-2.0** — the only unencumbered output here |
+| `moss` | MOSS-TTS-Nano 0.1B (one multilingual model, 19 languages) | **not needed** — clones from the audio alone | code **and weights Apache-2.0** |
+| `qwen-0.6b` / `qwen-1.7b` | Qwen3-TTS Base via [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts) (CUDA graphs; 10 languages) | **needed** for in-context cloning (sidecar `.txt`, request, or Whisper); without one it falls back to speaker-embedding only | weights **Apache-2.0**; **GPU only** (NVIDIA; AMD/ROCm experimental), own venv `.venv-qwen` (transformers 5) |
 
 **Which one should you pick?** `xtts` for the best voices on a machine that can spare the GPU,
 `f5` when you want the lowest total generation time and only need one language per process, and
 `moss` when the graphics card is busy with something else — a game, most likely. MOSS is a 0.1B
 model and sounds like one: noticeably rougher than the other two. It earns its place by being
-usable at all on hardware where the others compete with the game for the card.
+usable at all on hardware where the others compete with the game for the card. `qwen-0.6b` came
+closest to the reference voices in our German tests (rtf ~0.3, first audio ~0.3 s, ~4 GB VRAM
+while speaking) — but it keeps the GPU busy (≈93 % utilisation while generating vs. ≈26 % for
+XTTS), which matters next to a game. `qwen-1.7b` sounds better still and needs ~5 GB.
+
+### Qwen3-TTS specifics
+
+- **Options** (config / `F5W_*` / `--kebab`): `qwen_non_streaming_mode` (default `true`: the whole
+  text is fed up front — audio still streams), `qwen_xvec_only` (default `false`: speaker embedding
+  only, no transcript needed, less similar), `qwen_temperature` (default `0.9`; `0.7` is calmer),
+  `qwen_chunk_size` (codec frames per streamed part, default `12`).
+- The voice prompt is encoded once per voice and cached (LRU, RAM only); the first request for a
+  voice is therefore not slower than the rest. Inline references (`ref_audio` + `ref_text`) work.
+- No CPU path: on a machine without a supported GPU the bootstrap refuses before downloading, and a
+  GPU worker that fails to start stops the server instead of falling back to the CPU.
 
 ### MOSS-TTS-Nano specifics
 

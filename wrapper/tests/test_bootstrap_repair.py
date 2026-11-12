@@ -567,7 +567,7 @@ def test_switching_engine_adds_it_to_the_existing_venv(bootstrap, monkeypatch, s
     monkeypatch.setattr(bootstrap, "_foundation_problem", lambda *a: None)
     monkeypatch.setattr(bootstrap, "_engine_problem", lambda *a: None)
     verified = []
-    monkeypatch.setattr(bootstrap, "_verify_group", lambda py, c, tv, ids: verified.append(ids))
+    monkeypatch.setattr(bootstrap, "_verify_group", lambda py, c, tv, ids, *_group: verified.append(ids))
 
     bootstrap.step_deps(Config(tts_backend="f5"), _cpu_detection(bootstrap))
 
