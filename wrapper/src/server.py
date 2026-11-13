@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import signal
 from typing import Optional
@@ -31,11 +32,13 @@ from .engine import Engine, EngineFailed, QueueFull, Reference, TtsParams
 from .gpu_detect import detect_backend
 from .inline_ref import (
     INLINE_SAMPLE_RATE,
+    InlineReference,
     InvalidInlineReference,
     build_reference,
     decode_pcm16,
 )
 from .jobs import JobRegistry
+from .response_cache import ResponseCache
 from .ratelimit import RateLimitExceeded, RateLimiter, client_address
 from .samples import InvalidSample, SampleNotFound
 
@@ -81,6 +84,9 @@ class TtsRequest(BaseModel):
     # RIFF header needs the total length, and the alternative (a header claiming
     # an unknown size) is honoured inconsistently across browsers.
     format: str = "pcm"
+    # Generate anew even if the response cache holds this line (and replace
+    # the entry). The plugin sends it when the user explicitly (re)generates.
+    no_cache: bool = False
 
 
 class AsrCheckRequest(BaseModel):
@@ -218,6 +224,7 @@ def create_app(
 ) -> FastAPI:
     config = config or load_config()
     jobs = JobRegistry()
+    cache = ResponseCache(config.response_cache_minutes, config.response_cache_max_mb, jobs)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -302,6 +309,19 @@ def create_app(
         except SampleNotFound as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 
+    def _cache_key(eng: Engine, req: TtsRequest, reference: Reference, language) -> tuple:
+        """Everything a request varies that changes the sound. Process-level
+        options (engine, pocket_*, qwen_*, …) are constant for the cache's
+        lifetime, which is this process."""
+        if isinstance(reference, InlineReference):
+            text_hash = hashlib.sha256(reference.text.encode("utf-8")).hexdigest()
+            voice: tuple = ("inline", reference.voice_id, text_hash)
+        else:
+            voice_key = getattr(eng.samples, "voice_key", None)
+            name = voice_key(reference) if voice_key else str(reference)
+            voice = ("sample", name, req.ref_text or "")
+        return (config.tts_backend, language, req.text, voice, float(req.speed), int(req.nfe_step))
+
     @app.post("/tts", dependencies=[Depends(api_key_dep)])
     async def tts(req: TtsRequest, request: Request):
         eng: Engine = _engine(request)
@@ -327,22 +347,36 @@ def create_app(
                 detail=str(exc),
                 headers={"Retry-After": str(exc.retry_after)},
             )
-        try:
-            eng.admit()
-        except (QueueFull, EngineFailed) as exc:
-            raise HTTPException(status_code=503, detail=str(exc))
-
+        key = _cache_key(eng, req, reference, language)
+        gen, how = (None, "") if req.no_cache else cache.lookup(key)
+        if gen is None:
+            # Only a NEW generation takes a queue slot; joining one or a cache
+            # hit costs no worker.
+            try:
+                eng.admit()
+            except (QueueFull, EngineFailed) as exc:
+                raise HTTPException(status_code=503, detail=str(exc))
+            params = TtsParams(
+                sample=req.sample or "",
+                text=req.text,
+                language=language,
+                ref_text=req.ref_text,
+                speed=req.speed,
+                nfe_step=req.nfe_step,
+            )
+            producer = jobs.create()
+            gen, how = cache.start(
+                key, producer, eng.stream(producer, params, reference), no_cache=req.no_cache
+            )
+        # The client's own job: /cancel and a dropped connection detach only
+        # this client; the generation stops when its LAST client has left.
         job = jobs.create()
-        params = TtsParams(
-            sample=req.sample or "",
-            text=req.text,
-            language=language,
-            ref_text=req.ref_text,
-            speed=req.speed,
-            nfe_step=req.nfe_step,
-        )
+        cache.attach(gen)
+        if how in ("hit", "shared"):
+            ndjson.log(f"tts cache {how}: job={job.job_id} generation={gen.job.job_id}")
         headers = {
             "X-Job-Id": job.job_id,
+            "X-Cache": how,
             "X-Sample-Rate": str(eng.sample_rate),
             "X-Channels": "1",
             "X-Sample-Format": "pcm_s16le",
@@ -351,7 +385,7 @@ def create_app(
             # Buffered on purpose — see TtsRequest.format. Everything else about
             # the request (validation, admission, job, cancel) is identical.
             pcm = bytearray()
-            async for part in eng.stream(job, params, reference):
+            async for part in cache.subscribe(gen, job):
                 pcm += part
             return Response(
                 content=wav.wrap_pcm(bytes(pcm), sample_rate=eng.sample_rate),
@@ -359,7 +393,7 @@ def create_app(
                 headers=headers,
             )
         return StreamingResponse(
-            eng.stream(job, params, reference),
+            cache.subscribe(gen, job),
             media_type="audio/pcm",
             headers=headers,
         )
@@ -449,7 +483,11 @@ def create_app(
 
     @app.get("/health")
     async def health(request: Request):
-        return {**_engine(request).health(), "rate_limit": limiter.snapshot()}
+        return {
+            **_engine(request).health(),
+            "rate_limit": limiter.snapshot(),
+            "response_cache": cache.snapshot(),
+        }
 
     @app.get("/", include_in_schema=False)
     async def ui():

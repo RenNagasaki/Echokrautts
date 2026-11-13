@@ -124,6 +124,7 @@ no separate Docker configuration schema. The ones that actually matter in a cont
 | `F5W_API_KEY` | unset | Requires `Authorization: Bearer <key>` on every endpoint. **Set it if the port is reachable from anywhere but the host** — the server binds `0.0.0.0`. |
 | `F5W_MAX_WORKERS` | `1` | Worker-pool ceiling. Each worker is a full model copy on the device, and one request is served by exactly one worker — more workers buy **concurrency, not speed**. Raise it only if several requests really arrive at once; free VRAM (`(free − reserve) ÷ per_job`) may still cap the count lower. `null` = derive it from VRAM, at most 4. |
 | `F5W_VOICEPACK_AUTO_DOWNLOAD` | `true` | Fetch the Echokraut voice pack when the samples volume is empty. Set `false` if you only ever use your own voices. |
+| `F5W_RESPONSE_CACHE_MINUTES` · `F5W_RESPONSE_CACHE_MAX_MB` | `5` · `128` | Identical `/tts` requests within the window get the same PCM again, also while the first run is still going (see [Response cache](#response-cache)). `0` minutes = off. |
 | `F5W_RATE_LIMIT_PER_HOUR` · `F5W_RATE_LIMIT_PER_IP_PER_HOUR` | `0` (off) | Sliding-window request limits on `/tts` → 429 + `Retry-After`. Worth setting whenever the port is reachable beyond the host; see [Rate limits](#rate-limits). |
 | `F5W_TRUST_FORWARDED_FOR` | `false` | Take the caller address from `X-Forwarded-For`. Only behind a proxy you control — a container behind one otherwise counts every caller as the proxy. |
 | `F5W_GPU_BACKEND` | `auto` (cuda image) · `cpu` · `rocm` | Forces the hardware backend instead of probing. Each image ships the right value; override only to deliberately fall back (`cpu`). Values: `auto`, `cuda`, `rocm`, `dml`, `xpu`, `cpu`. |
@@ -346,6 +347,26 @@ Configuration lives in `wrapper/config.json` (overridable by `F5W_*` env vars an
 flags; precedence JSON < ENV < CLI). The server **binds `0.0.0.0` by default** so the host reaches it
 with no config edit; this also exposes it on your LAN, so set an `api_key` (then all requests need
 `Authorization: Bearer <key>`) — or narrow `host` back to `127.0.0.1` — if that isn't what you want.
+
+### Response cache
+
+An identical `/tts` request — same text, language, voice (sample name or inline `voice_id` + `ref_text`),
+`ref_text`, `speed` and `nfe_step` — within `response_cache_minutes` (default 5) is **not generated
+again**: it gets the same PCM. A second client asking while the first run is still going joins it — it
+receives everything buffered so far, then the rest live, and costs no worker. The response header
+`X-Cache` says which case it was: `miss` (new run, stored when complete), `shared` (joined a running
+one), `hit` (finished copy), `bypass` (`"no_cache": true`) or `off`.
+
+* Every client has its own `X-Job-Id`. `/cancel/{id}` or a dropped connection detaches only that
+  client; the generation stops when the **last** attached client has gone, and a cancelled or failed
+  run is never stored.
+* `"no_cache": true` generates anew and replaces the stored copy (the plugin sends it when you
+  regenerate a clip; the web UI always does).
+* Finished entries are capped by `response_cache_max_mb` (least recently used out) and expire after
+  the window. Engine options set at startup (`--tts-backend`, `pocket_*`, `qwen_*`, …) are not part of
+  the key — the cache lives in the process and dies with it. `/health` → `response_cache` shows the
+  counts.
+* MOSS is not deterministic, so a hit is "the same take again" — intended.
 
 ### Rate limits
 

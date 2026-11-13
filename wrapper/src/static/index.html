@@ -217,6 +217,9 @@ async function generate() {
         speed: parseFloat($("speed").value) || 1.0,
         nfe_step: parseInt($("nfe").value, 10) || 32,
         format: "wav",
+        // A test page wants a fresh run each click (A/B listening, timing),
+        // not the response cache's copy of the previous one.
+        no_cache: true,
       }),
     });
     if (!res.ok) throw new Error(res.status + " " + (await res.text()));

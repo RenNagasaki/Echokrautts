@@ -73,3 +73,22 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   one-hour window is tested in microseconds.
 - `src/wav.py` — `wav_header()` / `wrap_pcm()`: the 44-byte canonical RIFF header, hand-written and
   unit-tested against stdlib `wave` (a parser accepting it is the actual contract).
+- `src/response_cache.py` — **Antwort-Cache + geteilte Generierung (2026-11-13).** `ResponseCache`
+  (`response_cache_minutes` Default 5, 0 = aus inkl. Teilen; `response_cache_max_mb` 128, LRU).
+  Eine Generierung = `SharedGeneration`: läuft als asyncio-Task über `eng.stream(producer_job, …)`,
+  puffert alle PCM-Teile; Clients lesen per `subscribe()` erst den Puffer, dann live (Warten in
+  50-ms-Scheiben, weil `/cancel` ein threading.Event setzt, das keinen asyncio-Waiter weckt).
+  **Jeder Client hat einen EIGENEN Job** (`X-Job-Id`); die Generierung hat einen internen
+  Producer-Job, der nie herausgegeben wird. `detach()` (finally von `subscribe`, also auch bei
+  Verbindungsabbruch) zählt herunter; erst bei 0 wird der Producer-Job gecancelt. Gespeichert wird
+  nur `complete` (Producer-Job `DONE`, kein Fehler); ein laufender Eintrag, dessen Producer schon
+  gecancelt ist, wird bei `lookup` NICHT mehr geteilt (der Nachzügler bekäme sonst einen
+  abgeschnittenen Clip). `no_cache` überspringt `lookup`, löscht den alten Eintrag, markiert eine noch
+  laufende alte Generierung `storable=False` (ihre Clients bekommen sie trotzdem fertig).
+  **Schlüssel** (`server._cache_key`): Backend, aufgelöste Sprache, Text, Stimme
+  (`SampleService.voice_key`: Ordnername für Stimmordner, sonst Dateistamm — gleiche Stimme trifft
+  trotz Zufallsclip; Inline: `voice_id` + sha256 von `ref_text`), Request-`ref_text`, `speed`,
+  `nfe_step`. Prozess-Optionen gehören nicht hinein (Cache stirbt mit dem Prozess). Nur eine NEUE
+  Generierung ruft `eng.admit()` (Queue-Platz); Treffer/Teilen kosten keinen Worker. Der Rate-Limiter
+  zählt weiterhin jede Anfrage. Header `X-Cache` (miss/shared/hit/bypass/off), `/health
+  response_cache`. Die Web-UI schickt immer `no_cache: true`. Tests: `tests/test_response_cache.py`.

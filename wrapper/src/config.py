@@ -280,6 +280,18 @@ class Config:
     # codes) kept PER WORKER for inline references, least recently used out.
     # 0 = no cache. A conversation reuses one voice, so a handful is plenty.
     inline_ref_cache_size: int = 16
+    # Response cache (src/response_cache.py): an identical /tts request (text,
+    # language, voice, ref text, speed, nfe_step) within this many minutes gets
+    # the SAME PCM instead of a new generation — also while the first run is
+    # still going (a second client joins it). 0 = off (no sharing either).
+    # Process-level options (engine, pocket_*, qwen_*, …) are not part of the
+    # key: they are fixed per process and the cache lives in its memory.
+    # A request with "no_cache": true always generates anew (and replaces the
+    # entry); the plugin sends it when the user explicitly (re)generates a clip.
+    response_cache_minutes: float = 5.0
+    # Upper bound for finished entries in memory, least recently used out.
+    # 24 kHz s16 mono is ~2.8 MB per minute of audio.
+    response_cache_max_mb: float = 128.0
     # --- Qwen3-TTS (faster-qwen3-tts, CUDA graphs; plan qwen3-und-lazy-install.md)
     # Engine id -> HuggingFace repo. Two engines, one backend: the ids are what
     # the plugin stores (`--tts-backend qwen-0.6b` / `qwen-1.7b`).
@@ -420,7 +432,10 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         "pocket_threads",
     ):
         return int(raw)
-    if name in ("vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds", "qwen_temperature"):
+    if name in (
+        "vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds", "qwen_temperature",
+        "response_cache_minutes", "response_cache_max_mb",
+    ):
         return float(raw)
     if name in (
         "asr_for_missing_ref_text",

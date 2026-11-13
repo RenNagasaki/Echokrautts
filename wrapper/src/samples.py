@@ -112,6 +112,19 @@ class SampleService:
                     return resolved
         raise SampleNotFound(f"sample not found: {name!r}")
 
+    def voice_key(self, path: Path) -> str:
+        """The VOICE a resolved clip belongs to: its folder for a voice folder
+        (whose clip is chosen at random per request), else the file's stem.
+
+        Used by the response cache, so two requests for the same voice share
+        one generation even when the folder would have picked another clip.
+        """
+        base = self._dir.resolve()
+        resolved = Path(path).resolve()
+        if resolved.parent != base:
+            return resolved.parent.name + "/"
+        return resolved.stem
+
     def _stem(self, name: str) -> str:
         """Strip a trailing audio extension; leave any other name untouched."""
         if Path(name).suffix.lower() in self._config.normalized_exts:
