@@ -225,10 +225,12 @@ def _engine_marker(engine_id: str) -> str:
 
 def _model_marker(spec: "engines.EngineSpec", language: str, config=None) -> str:
     """Weights on disk — per language for engines with one model per language,
-    and per variant (``spec.model_variant``, e.g. Pocket's 6/24 layers)."""
+    and per variant (``spec.model_variant``, e.g. Pocket's layers + revision;
+    long values such as a commit are cut to 12 characters)."""
     marker = f"model-{spec.id}-{language}" if spec.per_language else f"model-{spec.id}"
-    if spec.model_variant and config is not None:
-        marker += f"-{getattr(config, spec.model_variant)}"
+    if config is not None:
+        for field in spec.model_variant:
+            marker += f"-{str(getattr(config, field))[:12]}"
     return marker
 
 

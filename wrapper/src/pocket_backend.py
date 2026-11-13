@@ -14,7 +14,7 @@ not, so 4 is the default.
 Weights: Kyutai's ``kyutai/pocket-tts`` (the voice-CLONING weights) is gated on
 HuggingFace. They are CC-BY-4.0, which permits redistribution, so they come from
 a mirror pinned to one commit (``config.pocket_repo`` / ``pocket_revision``).
-⚠ The ``lunahr/pocket-tts-ungated`` mirror is an OLDER revision and only works
+⚠ The mirror (a byte-identical copy of ``lunahr/pocket-tts-ungated``) is an OLDER revision and only works
 with its own sentencepiece ``tokenizer.model`` — the package's configs point at
 the newer ``tokenizer.json``. We therefore write our own config per language:
 the package's template with ``weights_path`` and the tokenizer swapped for the

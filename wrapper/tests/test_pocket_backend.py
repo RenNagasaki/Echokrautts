@@ -159,13 +159,16 @@ def test_the_worker_loads_the_six_layer_model_with_the_guarded_steps(setup):
     assert model.config.endswith("german.yaml")
 
 
-def test_the_model_marker_includes_the_size():
-    """Switching 24 → 6 must download the other model, not trust the old marker."""
+def test_the_model_marker_includes_size_and_revision():
+    """Switching 24 → 6 or the mirror revision must download again, not trust the
+    old marker (live 2026-11-13: a revision switch crashed on an empty folder)."""
     from bootstrap.bootstrap import _model_marker
 
     spec = engines.spec_for("pocket")
-    assert _model_marker(spec, "de", Config(pocket_layers=24)) == "model-pocket-de-24"
-    assert _model_marker(spec, "de", Config(pocket_layers=6)) == "model-pocket-de-6"
+    rev = "f" * 40
+    assert _model_marker(spec, "de", Config(pocket_layers=24, pocket_revision=rev)) == "model-pocket-de-24-ffffffffffff"
+    assert _model_marker(spec, "de", Config(pocket_layers=6, pocket_revision=rev)) == "model-pocket-de-6-ffffffffffff"
+    assert _model_marker(spec, "de", Config(pocket_revision="a" * 40)) != _model_marker(spec, "de", Config(pocket_revision=rev))
     assert _model_marker(engines.spec_for("f5"), "de", Config()) == "model-f5-de"
 
 

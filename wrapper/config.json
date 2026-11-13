@@ -59,8 +59,8 @@
   "asr_for_missing_ref_text": true,
   "inline_ref_max_seconds": 15.0,
   "inline_ref_cache_size": 16,
-  "pocket_repo": "lunahr/pocket-tts-ungated",
-  "pocket_revision": "d03cd73415a8d46d8eb115c7b524aebb0a729f4a",
+  "pocket_repo": "jkatzwinkel/pocket-tts-mirror",
+  "pocket_revision": "f78b470a26e776ee2fec6669852396a8a57bf021",
   "pocket_layers": 24,
   "pocket_languages": {
     "24": { "de": "german_24l", "fr": "french_24l", "it": "italian_24l", "es": "spanish_24l", "pt": "portuguese_24l" },

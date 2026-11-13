@@ -299,10 +299,10 @@ class Config:
     qwen_chunk_size: int = 12
     # --- Pocket TTS (Kyutai, CPU; src/pocket_backend.py)
     # Voice-cloning weights from a CC-BY-4.0 mirror pinned to ONE commit (the
-    # official kyutai/pocket-tts is gated). lunahr's mirror is the stopgap until
-    # our own mirror exists (user, 2026-11-13) — then only these two lines move.
-    pocket_repo: str = "lunahr/pocket-tts-ungated"
-    pocket_revision: str = "d03cd73415a8d46d8eb115c7b524aebb0a729f4a"
+    # official kyutai/pocket-tts is gated). Our own mirror since 2026-11-13: a
+    # byte-identical copy of lunahr/pocket-tts-ungated@d03cd73 (tools/pocket-mirror.py).
+    pocket_repo: str = "jkatzwinkel/pocket-tts-mirror"
+    pocket_revision: str = "f78b470a26e776ee2fec6669852396a8a57bf021"
     # 24 (default, sounds better) or 6 (about 2.4x faster, audibly a bit worse;
     # user, 2026-11-13). One option, not a second engine.
     pocket_layers: int = 24

@@ -215,8 +215,9 @@ longer exists.)
 - `src/pocket_backend.py` — **Pocket TTS (Kyutai, CPU), Engine `pocket`** (2026-11-13). Klassische
   venv-Gruppe (braucht kein transformers; hub/tokenizers/numpy passen), `per_language` wie F5
   (`pocket_languages`: de/fr/it/es/pt → `*_24l`, en → `english`; **kein ja** → `ValueError` vor dem
-  Download). Klon-Gewichte aus `pocket_repo@pocket_revision` (vorerst `lunahr/pocket-tts-ungated@d03cd73`,
-  User legt eigenen CC-BY-Mirror an — dann nur diese zwei Config-Zeilen). ⚠ lunahr = ältere Revision,
+  Download). Klon-Gewichte aus `pocket_repo@pocket_revision` (seit 2026-11-13 eigener Mirror
+  `jkatzwinkel/pocket-tts-mirror@f78b470`, bytegleich zu `lunahr/pocket-tts-ungated@d03cd73`, sha256 je
+  Datei verglichen). ⚠ Quelle = ältere Revision,
   läuft NUR mit dessen `tokenizer.model` (sentencepiece) → `write_config` schreibt je Sprache die
   Paketvorlage (`pocket_tts/config/<ordner>.yaml`) mit lokalem `weights_path` + Tokenizer nach
   `models/pocket/<rev12>/`. Stimm-Zustand (`get_state_for_audio_prompt`, auch Tensor für Inline) im LRU.
@@ -225,7 +226,7 @@ longer exists.)
   OPTION, keine zweite Engine). `pocket_languages` ist je Größe verschachtelt (`"24"`/`"6"`); fehlt
   eine Kombination (24: kein en, 6: kein fr), nimmt `language_folder` die andere Größe + Warnung.
   `decode_steps()` hebt 1 bei 6 Layern auf 4 (WER 4,6 % statt 1,8 %). Modell-Marker enthält die
-  Größe (`EngineSpec.model_variant="pocket_layers"` → `model-pocket-de-6`), ein Wechsel lädt nach.
+  Größe UND Revision (`EngineSpec.model_variant=("pocket_layers","pocket_revision")` → `model-pocket-de-6-f78b470a26e7`), ein Wechsel lädt nach (ohne Revision überlebte ein Mirror-Wechsel den Marker und der Start starb am leeren Ordner, live 2026-11-13).
   Benchmark 2026-11-13 (`E:\TTSBench\out3`, 7 Refs × 12 Sätze): 6/1 rtf 0,21 WER 4,6 % sim 0,58 ·
   6/4 0,29 1,8 % 0,60 · 6/8 0,41 1,4 % 0,60 · 24/1 0,60 9,4 % 0,62 · 24/4 0,69 2,2 % 0,61 · 24/8 0,81
   1,4 % 0,62. **Live Windows (`tools/windows-test.sh pocket pocket-6`, 2026-11-13):** 6 Layer warm
