@@ -27,7 +27,7 @@ for a in "$@"; do
         --keep) KEEP=1 ;;
         --cold) COLD=1 ;;
         --no-wake) WAKE=0 ;;
-        xtts|f5|moss|qwen-0.6b|qwen-1.7b) ENGINES+=("$a") ;;
+        xtts|f5|moss|pocket|pocket-6|qwen-0.6b|qwen-1.7b) ENGINES+=("$a") ;;  # pocket-6 = Pocket, 6 Layer
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "Unbekanntes Argument: $a" >&2; exit 2 ;;
     esac
@@ -72,8 +72,11 @@ echo "==> Arbeitskopie übertragen"
 # 4. Je Engine testen. xtts/f5 müssen auf CUDA laufen, MOSS läuft absichtlich auf der CPU (moss_device).
 failed=()
 for e in "${ENGINES[@]}"; do
-    args="-Backend $e -ExpectBackend cuda"
-    [[ "$e" == moss ]] || args="$args -ExpectDevice cuda"
+    backend="$e"; extra=""
+    [[ "$e" == pocket-6 ]] && { backend=pocket; extra="--pocket-layers 6"; }
+    args="-Backend $backend -ExpectBackend cuda"
+    [[ "$backend" == moss || "$backend" == pocket ]] || args="$args -ExpectDevice cuda"
+    [[ -n "$extra" ]] && args="$args -Extra '$extra'"
     [[ $COLD -eq 1 ]] && args="$args -Cold"
     echo; echo "==> Engine $e"
     if remote "powershell -NoProfile -ExecutionPolicy Bypass -File '$DIR/tools/windows-test.ps1' $args; exit \$LASTEXITCODE"; then

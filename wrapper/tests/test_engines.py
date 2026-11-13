@@ -27,9 +27,9 @@ def test_spec_ids_match_their_keys():
     assert all(key == spec.id for key, spec in engines.ENGINES.items())
 
 
-def test_only_f5_downloads_per_language():
-    """F5 loads one finetune per language; the others are multilingual models."""
-    assert [s.id for s in engines.ENGINES.values() if s.per_language] == ["f5"]
+def test_per_language_engines():
+    """F5 (finetunes) and Pocket load one model per language; the others are multilingual."""
+    assert [s.id for s in engines.ENGINES.values() if s.per_language] == ["f5", "pocket"]
 
 
 def test_spec_for_rejects_an_unknown_engine_with_the_valid_names():

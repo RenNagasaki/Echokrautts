@@ -100,3 +100,12 @@ def chunk_text(text: str, max_chars: int = 250) -> list[str]:
     if buffer:
         chunks.append(buffer)
     return chunks
+
+
+def drain_stream(parts) -> "np.ndarray":
+    """One flat float32 clip from a worker's ``infer_stream`` — for engines whose
+    ``infer`` is just the stream drained (one generation path, not two)."""
+    import numpy as np  # local: this module is otherwise dependency-free
+
+    chunks = list(parts)
+    return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)

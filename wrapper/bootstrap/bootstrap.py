@@ -223,9 +223,13 @@ def _engine_marker(engine_id: str) -> str:
     return f"engine-{engine_id}"
 
 
-def _model_marker(spec: "engines.EngineSpec", language: str) -> str:
-    """Weights on disk — per language for engines with one model per language."""
-    return f"model-{spec.id}-{language}" if spec.per_language else f"model-{spec.id}"
+def _model_marker(spec: "engines.EngineSpec", language: str, config=None) -> str:
+    """Weights on disk — per language for engines with one model per language,
+    and per variant (``spec.model_variant``, e.g. Pocket's 6/24 layers)."""
+    marker = f"model-{spec.id}-{language}" if spec.per_language else f"model-{spec.id}"
+    if spec.model_variant and config is not None:
+        marker += f"-{getattr(config, spec.model_variant)}"
+    return marker
 
 
 def _clear_model_markers(spec: "engines.EngineSpec") -> None:
@@ -234,6 +238,9 @@ def _clear_model_markers(spec: "engines.EngineSpec") -> None:
             marker.unlink(missing_ok=True)
     else:
         _clear_done(_model_marker(spec, ""))
+
+
+LEGACY_ENGINES = ("f5", "xtts", "moss")
 
 
 def _migrate_legacy_markers(config) -> None:
@@ -247,7 +254,10 @@ def _migrate_legacy_markers(config) -> None:
     and repairs (and re-checks the weights of) whichever does not import — which
     covers an old install from before an engine existed.
     """
-    classic = engines.engines_in(engines.CLASSIC_GROUP)
+    # Exactly the engines the install-everything era installed — NOT whatever
+    # the classic group holds today: an engine added since (Pocket) was never on
+    # those machines, and claiming its weights would start it without a model.
+    classic = [engines.spec_for(e) for e in LEGACY_ENGINES]
     if _is_done("deps"):
         _mark_done(_deps_marker(engines.CLASSIC_GROUP))
         for spec in classic:
@@ -603,6 +613,17 @@ def _install_qwen(config, py: str, index: int, step: str) -> None:
     )
 
 
+def _install_pocket(config, py: str, index: int, step: str) -> None:
+    # Kyutai's package; needs no transformers, and the classic pin rides along
+    # so its resolution cannot move it.
+    _run_uv(
+        ["pip", "install", "--python", py,
+         *[str(p) for p in (config.pocket_install or {}).get("packages") or []],
+         config.transformers_constraint],
+        index, step,
+    )
+
+
 def _group_transformers(config, group: str) -> str:
     """The transformers requirement every install into ``group`` carries."""
     if group == engines.QWEN_GROUP:
@@ -849,6 +870,11 @@ def _verify_qwen(py: str, config) -> None:
     _verify_import(py, "qwen", "from faster_qwen3_tts import FasterQwen3TTS")
 
 
+def _verify_pocket(py: str, config) -> None:
+    """Assert Kyutai's pocket-tts imports (CPU engine)."""
+    _verify_import(py, "pocket", "from pocket_tts import TTSModel")
+
+
 def _verify_moss_all(py: str, config) -> None:
     _verify_moss(py, config)
     _verify_moss_onnx(py, config)
@@ -930,10 +956,12 @@ def _verify_transformers(py: str) -> None:
 # holds them to it).
 ENGINE_INSTALLERS = {
     "f5": _install_f5, "xtts": _install_xtts, "moss": _install_moss,
+    "pocket": _install_pocket,
     "qwen-0.6b": _install_qwen, "qwen-1.7b": _install_qwen,
 }
 ENGINE_VERIFIERS = {
     "f5": _verify_f5, "xtts": _verify_xtts, "moss": _verify_moss_all,
+    "pocket": _verify_pocket,
     "qwen-0.6b": _verify_qwen, "qwen-1.7b": _verify_qwen,
 }
 
@@ -982,7 +1010,7 @@ def step_model(config) -> None:
     """
     index, step = 5, "model"
     spec = engines.spec_for(config.tts_backend)
-    marker = _model_marker(spec, config.language)
+    marker = _model_marker(spec, config.language, config)
     if _is_done(marker):
         ndjson.progress(index, TOTAL_STEPS, step, "Sprachmodelle vorhanden", skipped=True)
         return

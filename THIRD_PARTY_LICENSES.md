@@ -26,6 +26,7 @@ using it commercially; `GET /health` reports it.
 | XTTS-v2 | en/de/fr/ja (+13 more) | [`coqui/XTTS-v2`](https://huggingface.co/coqui/XTTS-v2) | Coqui Public Model License (CPML) 1.0.0 — see [`licenses/XTTS-v2-CPML.txt`](licenses/XTTS-v2-CPML.txt) |
 | MOSS-TTS-Nano (0.1B) | en/de/fr/ja (+15 more) | [`OpenMOSS-Team/MOSS-TTS-Nano`](https://huggingface.co/OpenMOSS-Team/MOSS-TTS-Nano) | **Apache-2.0** — *not* restricted to non-commercial use |
 | MOSS Audio Tokenizer Nano | (codec, all languages) | [`OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano`](https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano) | **Apache-2.0** — required alongside the model |
+| Pocket TTS (Kyutai) — voice-cloning models per language | de/fr/it/es/pt (24 layers), en | Kyutai [`kyutai/pocket-tts`](https://huggingface.co/kyutai/pocket-tts) (gated), fetched from the ungated mirror [`lunahr/pocket-tts-ungated`](https://huggingface.co/lunahr/pocket-tts-ungated) @ `d03cd73` — unmodified | **CC-BY-4.0** (attribution: Kyutai). Kyutai's usage policy: no voice cloning without explicit and lawful consent, no deception or unlawful content |
 | Qwen3-TTS 0.6B Base (incl. its 12 Hz speech tokenizer) | en/de/fr/ja/zh/ko/es/it/pt/ru | [`Qwen/Qwen3-TTS-12Hz-0.6B-Base`](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) | **Apache-2.0** — *not* restricted to non-commercial use |
 | Qwen3-TTS 1.7B Base (incl. its 12 Hz speech tokenizer) | same | [`Qwen/Qwen3-TTS-12Hz-1.7B-Base`](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base) | **Apache-2.0** |
 
@@ -50,6 +51,7 @@ coqui-tts in one resolution; MOSS separately with `--no-deps` from a pinned GitH
 | [`numpy`](https://github.com/numpy/numpy) | arrays / PCM conversion | BSD-3-Clause |
 | [`pydantic`](https://github.com/pydantic/pydantic) | request models | MIT |
 | [`huggingface_hub`](https://github.com/huggingface/huggingface_hub) | model download (pulled transitively) | Apache-2.0 |
+| [`pocket-tts`](https://github.com/kyutai-labs/pocket-tts) | Pocket backend engine (CPU) | MIT |
 | [`faster-qwen3-tts`](https://github.com/andimarafioti/faster-qwen3-tts) | Qwen backend engine (CUDA graphs; own venv `.venv-qwen`) | MIT |
 | [`qwen-tts-hf`](https://github.com/andimarafioti/Qwen3-TTS/tree/distribution/qwen-tts-hf) | Qwen3-TTS model code ported to transformers 5 (pulled by faster-qwen3-tts) | Apache-2.0 |
 | [`transformers`](https://github.com/huggingface/transformers) | model framework (4.57.x in `.venv`, 5.15.1 in `.venv-qwen`) | Apache-2.0 |
@@ -69,6 +71,7 @@ coqui-tts in one resolution; MOSS separately with `--no-deps` from a pinned GitH
 - **coqui-tts code is MPL-2.0** (permissive, file-level copyleft) but the **XTTS-v2 weights are
   CPML** (non-commercial). Same split.
 - **MOSS-TTS-Nano is Apache-2.0 for both code and weights** — no such split.
+- **Pocket TTS weights are CC-BY-4.0** — commercial use allowed with attribution to Kyutai.
 - **Qwen3-TTS weights are Apache-2.0**, the engine code MIT/Apache-2.0 — no split either.
 
 For F5 and XTTS the *weights* — and therefore any synthesized audio — are the binding

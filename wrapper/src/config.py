@@ -297,6 +297,49 @@ class Config:
     qwen_temperature: float = 0.9
     # Codec frames per streamed part (12 = the measured setup).
     qwen_chunk_size: int = 12
+    # --- Pocket TTS (Kyutai, CPU; src/pocket_backend.py)
+    # Voice-cloning weights from a CC-BY-4.0 mirror pinned to ONE commit (the
+    # official kyutai/pocket-tts is gated). lunahr's mirror is the stopgap until
+    # our own mirror exists (user, 2026-11-13) — then only these two lines move.
+    pocket_repo: str = "lunahr/pocket-tts-ungated"
+    pocket_revision: str = "d03cd73415a8d46d8eb115c7b524aebb0a729f4a"
+    # 24 (default, sounds better) or 6 (about 2.4x faster, audibly a bit worse;
+    # user, 2026-11-13). One option, not a second engine.
+    pocket_layers: int = 24
+    # Layers -> wrapper language code -> folder in the mirror. What the mirror
+    # has: 24 layers without English, 6 layers without French; a missing
+    # combination falls back to the other size (pocket_backend.language_folder).
+    # No Japanese at all.
+    pocket_languages: dict = field(
+        default_factory=lambda: {
+            "24": {
+                "de": "german_24l",
+                "fr": "french_24l",
+                "it": "italian_24l",
+                "es": "spanish_24l",
+                "pt": "portuguese_24l",
+            },
+            "6": {
+                "de": "german",
+                "it": "italian",
+                "es": "spanish",
+                "pt": "portuguese",
+                "en": "english",
+            },
+        }
+    )
+    # 1 / 4 / 8: 1 is fastest but occasionally adds reverb; 4 and 8 do not.
+    # Measured 2026-11-13 (4 threads, 7 German refs): 24 layers rtf 0.60/0.69/0.81,
+    # 6 layers 0.21/0.29/0.41; with 1 step WER doubles (6: 4.6 %, 24: 9.4 %),
+    # so 6 layers never runs with 1 (raised to 4, see pocket_backend.decode_steps).
+    pocket_decode_steps: int = 4
+    # torch CPU threads for Pocket; 0 = automatic (at most 4). Measured on a
+    # 16-core Ryzen (rtf, torch 2.7): 1 thread ≈ 0.95, 4 → 0.78, 8 → 0.75,
+    # 16 → 0.88 — and a launched server may start with ONE thread (seen live),
+    # so the value is always set explicitly. Few threads also leave the CPU
+    # to the game, which is the point of a CPU engine.
+    pocket_threads: int = 0
+    pocket_install: dict = field(default_factory=lambda: {"packages": ["pocket-tts==4.0.1"]})
     # Pins as data. faster-qwen3-tts >= 0.4 needs transformers 5 (hence its own
     # venv group, `.venv-qwen`); 0.5.4 sounded better than the transformers-4
     # line 0.3.2 in the user's A/B (2026-11-12). 5.22 breaks the tokenizer
@@ -368,6 +411,9 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         "moss_onnx_threads",
         "inline_ref_cache_size",
         "qwen_chunk_size",
+        "pocket_layers",
+        "pocket_decode_steps",
+        "pocket_threads",
     ):
         return int(raw)
     if name in ("vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds", "qwen_temperature"):
@@ -389,7 +435,7 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         raise ValueError(f"invalid bool for {name}: {raw!r}")
     if name == "allowed_sample_ext":
         return [s.strip() for s in raw.split(",") if s.strip()]
-    if name in ("languages", "rocm_windows", "moss_install", "moss_onnx_install", "qwen_models", "qwen_install"):
+    if name in ("languages", "rocm_windows", "moss_install", "moss_onnx_install", "qwen_models", "qwen_install", "pocket_languages", "pocket_install"):
         return json.loads(raw)
     if name in ("api_key", "hf_endpoint", "torch_index_override"):
         return None if raw == "" or raw.lower() == "null" else raw

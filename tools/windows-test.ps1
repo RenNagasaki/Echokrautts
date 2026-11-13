@@ -12,12 +12,13 @@
   Windows PowerShell 5.1 compatible.
 #>
 param(
-    [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss", "qwen-0.6b", "qwen-1.7b")] [string] $Backend,
+    [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss", "pocket", "qwen-0.6b", "qwen-1.7b")] [string] $Backend,
     [int]    $Port           = 8765,
     [int]    $ReadyMinutes   = 120,
     [string] $ExpectBackend  = "",   # detection.json "backend", e.g. "cuda"; empty = don't check
     [string] $ExpectDevice   = "",   # /health "device", e.g. "cuda"; empty = don't check
-    [switch] $Cold
+    [switch] $Cold,
+    [string] $Extra          = ""    # further bootstrap args, space-separated (e.g. "--pocket-layers 6")
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,14 +53,17 @@ if ($Cold) {
     Step "Cold run: UV_CACHE_DIR=$env:UV_CACHE_DIR"
 }
 
-$stdout = Join-Path $out "bootstrap-$Backend.ndjson"
-$stderr = Join-Path $out "bootstrap-$Backend.err.log"
-Step "Starting install_win.ps1 --tts-backend $Backend"
+$tag    = if ($Extra) { "$Backend" + ($Extra -replace '[^A-Za-z0-9]+', '_') } else { $Backend }
+$stdout = Join-Path $out "bootstrap-$tag.ndjson"
+$stderr = Join-Path $out "bootstrap-$tag.err.log"
+Step "Starting install_win.ps1 --tts-backend $Backend $Extra"
+$installArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "bootstrap\install_win.ps1",
+                 "--start", "--tts-backend", $Backend, "--host", "127.0.0.1", "--port", "$Port") +
+               @($Extra -split ' ' | Where-Object { $_ })
 $proc = Start-Process -FilePath "powershell.exe" -PassThru -NoNewWindow `
     -WorkingDirectory $wrapper `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
-    -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "bootstrap\install_win.ps1",
-                    "--start", "--tts-backend", $Backend, "--host", "127.0.0.1", "--port", "$Port")
+    -ArgumentList $installArgs
 $null = $proc.Handle   # without touching Handle, Start-Process -PassThru never reports ExitCode
 
 function Stop-Server {
@@ -92,10 +96,10 @@ try {
         Start-Sleep -Seconds 10
     }
     if (-not $health) { Fail "server not ready after $ReadyMinutes min" }
-    $health | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $out "health-$Backend.json")
+    $health | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $out "health-$tag.json")
 
     $detFile = Join-Path $wrapper ".state\detection.json"
-    if (Test-Path $detFile) { Copy-Item $detFile (Join-Path $out "detection-$Backend.json") }
+    if (Test-Path $detFile) { Copy-Item $detFile (Join-Path $out "detection-$tag.json") }
     if ($ExpectBackend) {
         $det = Get-Content $detFile -Raw | ConvertFrom-Json
         if ($det.backend -ne $ExpectBackend) { Fail "GPU detection chose '$($det.backend)', expected '$ExpectBackend' ($($det.detail))" }
@@ -122,7 +126,7 @@ try {
 
     Step "POST /tts"
     $body = @{ sample = $sample; text = "Dies ist ein kurzer Test der Sprachausgabe."; language = "de"; format = "wav" } | ConvertTo-Json
-    $wavPath = Join-Path $out "tts-$Backend.wav"
+    $wavPath = Join-Path $out "tts-$tag.wav"
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/tts" -ContentType "application/json; charset=utf-8" `
         -Body ([Text.Encoding]::UTF8.GetBytes($body)) -OutFile $wavPath -TimeoutSec 1800

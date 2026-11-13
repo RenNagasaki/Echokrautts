@@ -33,6 +33,10 @@ class EngineSpec:
     optional_model_modules: tuple[str, ...] = ()
     """Further downloads whose failure is NOT fatal (MOSS's ONNX graphs: without
     them the engine falls back to its slower PyTorch runtime and says so)."""
+    model_variant: str = ""
+    """Config field that selects one of several models per language (Pocket's
+    ``pocket_layers``: 6 or 24). It is part of the model marker, so switching
+    the variant downloads the other model instead of trusting the old marker."""
     gpu_backends: tuple[str, ...] = ()
     """Detection backends (``gpu_detect.Detection.backend``) the engine can run
     on; empty = any, CPU included. A non-empty list also means NO CPU fallback:
@@ -59,6 +63,10 @@ ENGINES: dict[str, EngineSpec] = {
             "moss", "MOSS-TTS-Nano", CLASSIC_GROUP, "src.moss_backend",
             optional_model_modules=("src.moss_onnx_backend",),
         ),
+        # CPU engine, one model per language (like F5); fits the classic venv
+        # (no transformers needed, hub/tokenizers/numpy ranges agree).
+        EngineSpec("pocket", "Pocket TTS", CLASSIC_GROUP, "src.pocket_backend", per_language=True,
+                   model_variant="pocket_layers"),
         EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
         EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
     )

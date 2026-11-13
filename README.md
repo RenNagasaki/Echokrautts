@@ -23,6 +23,8 @@ start-xtts.bat         # Windows, XTTS-v2 backend
 ./start-xtts.sh        # Linux/macOS, XTTS-v2 backend
 start-moss.bat         # Windows, MOSS-TTS-Nano backend
 ./start-moss.sh        # Linux/macOS, MOSS-TTS-Nano backend
+start-pocket.bat       # Windows, Pocket TTS (Kyutai, CPU; one model per language)
+./start-pocket.sh      # Linux, Pocket TTS
 start-qwen-0.6b.bat    # Windows, Qwen3-TTS 0.6B (NVIDIA; AMD/ROCm experimental)
 ./start-qwen-0.6b.sh   # Linux, Qwen3-TTS 0.6B
 start-qwen-1.7b.bat    # Windows, Qwen3-TTS 1.7B (more VRAM, sounds better)
@@ -399,7 +401,7 @@ built-in ASR and cached. The `xtts` backend needs no transcript (it clones from 
 ## TTS backends
 
 The wrapper ships four interchangeable engines (Qwen in two sizes). A process loads **one** at
-startup, selected by `tts_backend` (config) or `--tts-backend <f5|xtts|moss|qwen-0.6b|qwen-1.7b>`
+startup, selected by `tts_backend` (config) or `--tts-backend <f5|xtts|moss|pocket|qwen-0.6b|qwen-1.7b>`
 (default `f5`). An unrecognised value is
 rejected at startup with the list of valid names, rather than quietly running F5. `GET /health` reports
 the active backend. Switching is a restart that installs the newly selected engine if it is missing.
@@ -409,6 +411,7 @@ the active backend. Switching is a restart that installs the newly selected engi
 | `f5`   | F5-TTS finetunes (per language) | needed — from a sidecar `.txt`, the request's `ref_text`, or auto-transcribed via F5's built-in ASR | code MIT, weights CC-BY-NC |
 | `xtts` | Coqui XTTS-v2 (one multilingual model) | **not needed** — clones from the audio alone | code MPL-2.0, weights CPML (non-commercial) |
 | `moss` | MOSS-TTS-Nano 0.1B (one multilingual model, 19 languages) | **not needed** — clones from the audio alone | code **and weights Apache-2.0** |
+| `pocket` | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai, CPU, one model per language (24 layers: de/fr/it/es/pt, 6 layers: de/it/es/pt/en; **no Japanese**) | **not needed** — clones from the audio alone | code MIT, weights **CC-BY-4.0**, fetched from a mirror pinned to one commit (the official repo is gated) |
 | `qwen-0.6b` / `qwen-1.7b` | Qwen3-TTS Base via [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts) (CUDA graphs; 10 languages) | **needed** for in-context cloning (sidecar `.txt`, request, or Whisper); without one it falls back to speaker-embedding only | weights **Apache-2.0**; **GPU only** (NVIDIA; AMD/ROCm experimental), own venv `.venv-qwen` (transformers 5) |
 
 **Which one should you pick?** `xtts` for the best voices on a machine that can spare the GPU,
@@ -419,6 +422,18 @@ usable at all on hardware where the others compete with the game for the card. `
 closest to the reference voices in our German tests (rtf ~0.3, first audio ~0.3 s, ~4 GB VRAM
 while speaking) — but it keeps the GPU busy (≈93 % utilisation while generating vs. ≈26 % for
 XTTS), which matters next to a game. `qwen-1.7b` sounds better still and needs ~5 GB.
+
+### Pocket TTS specifics
+
+- Runs on the CPU (the GPU stays with the game) and sounded clearly better than MOSS in our German
+  tests. `pocket_layers` (default `24`): `6` is about 2.4× faster (rtf ~0.3 vs ~0.7 on 4 threads)
+  and sounds a little worse; the mirror has no 24-layer English and no 6-layer French model, so
+  those fall back to the other size. `pocket_decode_steps` (default `4`): `1` is ~15 % faster but
+  occasionally adds reverb (and with 6 layers is raised to `4`), `8` is slower without audible gain.
+  `pocket_threads` (default `0` = automatic, at most 4).
+- The voice-cloning weights come from `pocket_repo` @ `pocket_revision` (CC-BY-4.0, © Kyutai).
+  Kyutai's usage policy applies: no voice cloning without explicit and lawful consent, no deception,
+  no unlawful content.
 
 ### Qwen3-TTS specifics
 

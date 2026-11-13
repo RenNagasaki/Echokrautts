@@ -20,7 +20,7 @@ longer exists.)
 ## One-Click-Starter (Repo-Root)
 - **Pro Backend ein Starter-Paar** im Repo-Root, manuelle 1-Klick-Launcher: `start-f5tts.bat`/
   `start-f5tts.sh` (F5-TTS), `start-xtts.bat`/`start-xtts.sh` (XTTS-v2) und `start-moss.bat`/
-  `start-moss.sh` (MOSS-TTS-Nano), `start-qwen-0.6b.*` / `start-qwen-1.7b.*` (Qwen3-TTS). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
+  `start-moss.sh` (MOSS-TTS-Nano), `start-pocket.*` (Pocket TTS), `start-qwen-0.6b.*` / `start-qwen-1.7b.*` (Qwen3-TTS). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
   bzw. `xtts` bzw. `moss` — der Bootstrap installiert seit 2026-11-12 NUR diese Engine (F5: nur die aktive Sprache) und lädt bei
   einem Wechsel nach (Umschalten = Neustart). Sie rufen die jeweiligen `wrapper/bootstrap/install_*`-
   Starter mit `--start --tts-backend <…>` auf (uv holen → installieren → servieren) und reichen
@@ -212,6 +212,32 @@ longer exists.)
   `tools/windows-test.sh qwen-0.6b qwen-1.7b`, 2026-11-13):** Start bis `ready` ~11 s, warm erster Ton
   0,30 s, rtf 0,25–0,30 (0.6B) / 0,27–0,29 (1.7B); `.venv-qwen` 6,2 GB, Gewichte 2,3 + 4,5 GB.
   VRAM 4,2 GB (1.7B ~4,9), **GPU-Auslastung 93 %** (XTTS 26 %) — Spieltest offen. AMD erlaubt, ungetestet.
+- `src/pocket_backend.py` — **Pocket TTS (Kyutai, CPU), Engine `pocket`** (2026-11-13). Klassische
+  venv-Gruppe (braucht kein transformers; hub/tokenizers/numpy passen), `per_language` wie F5
+  (`pocket_languages`: de/fr/it/es/pt → `*_24l`, en → `english`; **kein ja** → `ValueError` vor dem
+  Download). Klon-Gewichte aus `pocket_repo@pocket_revision` (vorerst `lunahr/pocket-tts-ungated@d03cd73`,
+  User legt eigenen CC-BY-Mirror an — dann nur diese zwei Config-Zeilen). ⚠ lunahr = ältere Revision,
+  läuft NUR mit dessen `tokenizer.model` (sentencepiece) → `write_config` schreibt je Sprache die
+  Paketvorlage (`pocket_tts/config/<ordner>.yaml`) mit lokalem `weights_path` + Tokenizer nach
+  `models/pocket/<rev12>/`. Stimm-Zustand (`get_state_for_audio_prompt`, auch Tensor für Inline) im LRU.
+  `pocket_decode_steps` Default 4 (1 = gelegentlich Hall). **`pocket_layers` 24 (Default) / 6**
+  (User 2026-11-13: 6 „hörbar schlechter“, aber rtf 0,29 statt 0,69 bei 4 Threads → beides als
+  OPTION, keine zweite Engine). `pocket_languages` ist je Größe verschachtelt (`"24"`/`"6"`); fehlt
+  eine Kombination (24: kein en, 6: kein fr), nimmt `language_folder` die andere Größe + Warnung.
+  `decode_steps()` hebt 1 bei 6 Layern auf 4 (WER 4,6 % statt 1,8 %). Modell-Marker enthält die
+  Größe (`EngineSpec.model_variant="pocket_layers"` → `model-pocket-de-6`), ein Wechsel lädt nach.
+  Benchmark 2026-11-13 (`E:\TTSBench\out3`, 7 Refs × 12 Sätze): 6/1 rtf 0,21 WER 4,6 % sim 0,58 ·
+  6/4 0,29 1,8 % 0,60 · 6/8 0,41 1,4 % 0,60 · 24/1 0,60 9,4 % 0,62 · 24/4 0,69 2,2 % 0,61 · 24/8 0,81
+  1,4 % 0,62. **Live Windows (`tools/windows-test.sh pocket pocket-6`, 2026-11-13):** 6 Layer warm
+  rtf 0,31, erster Ton 0,09 s; 24 Layer rtf 0,85, 0,28 s. `pocket-6` = Pocket mit `--pocket-layers 6`
+  (Skript reicht `-Extra` an den Bootstrap durch). `_migrate_legacy_markers` kennt nur
+  `LEGACY_ENGINES` (f5/xtts/moss) — sonst gälte Pocket auf Altinstallationen als vorhanden.
+  **Threads immer explizit** (`cpu_threads`: `pocket_threads` oder automatisch ≤ 4): ein gestarteter
+  Server bekam live nur 1 torch-Thread (rtf 0,95); 4 → 0,78, 8 → 0,75, 16 → 0,88 (torch 2.7; torch 2.15
+  wäre ~15 % schneller). `_prime()` beim Start. **Live Windows (2026-11-13):** warm erster Ton 0,27 s,
+  rtf ~0,86; erste Anfrage je Stimme ~1,8 s (Referenz-Kodierung, danach Cache).
+  **Eigener Mirror:** `tools/pocket-mirror.py <owner>/<repo>` kopiert die Dateien bytegleich samt
+  CC-BY-Namensnennung + Kyutai-Nutzungsrichtlinie und druckt die zwei Config-Zeilen.
 - `src/moss_common.py` — `MossWorkerBase`: was BEIDE MOSS-Laufzeiten teilen (`transcribe`, `infer`,
   `self_test`, `warn_unsupported_speed`, `DEFAULT_SAMPLE_RATE`). Eine Basisklasse und kein Hilfsmodul,
   weil es Protokoll-METHODEN sind, die die Engine am Worker-Objekt nachschlaegt.
@@ -620,12 +646,19 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
     { "id": "xtts", "name": "XTTS", "minVersion": "0.0.0.1" },
     { "id": "f5",   "name": "F5",   "minVersion": "0.0.0.1" },
     { "id": "moss", "name": "MOSS", "minVersion": "0.0.1.0" },
+    { "id": "pocket", "name": "Pocket TTS", "description": "…", "minVersion": "0.0.2.0" },
     { "id": "qwen-0.6b", "name": "Qwen 0.6B", "description": "…", "minVersion": "0.0.2.0" },
     { "id": "qwen-1.7b", "name": "Qwen 1.7B", "description": "…", "minVersion": "0.0.2.0" }
   ]
 }
 ```
 
+- **Bewertungsfelder (optional, 2026-11-13):** `quality` 1–5 (relativ zu den anderen), `hardware`
+  `gpu`/`cpu`, `vramGb`, `cores`, `load` `low`/`medium`/`high` → das Plugin zeigt
+  „Qwen 1.7B (Quality 5/5, GPU ~5 GB, high load)“ direkt im Dropdown. **Reihenfolge der Einträge =
+  Dropdown-Reihenfolge, beste zuerst** (Plugin-Test prüft das). Noten (User abgenickt): Qwen 1.7B 5,
+  Qwen 0.6B 4, XTTS 4, F5 3 (deutsch nie gemessen), Pocket 3, MOSS 1 — Grundlage WER/ECAPA mit 7
+  deutschen FFXIV-Referenzen (Qwen 0,4 %/0,73, XTTS 4,1 %/0,66, Pocket-24 1,7 %/0,60, MOSS 9,3 %/0,61).
 - **Im Wrapper liest sie NIEMAND.** Sie ist ein reines Veröffentlichungs-Artefakt für das Plugin und
   liegt deshalb im Repo-Root, nicht unter `wrapper/`. Sie ist auch **nicht Teil des Release-Archivs**
   (`build-release-zip.py` packt nur `wrapper/`) — das Plugin holt sie über `raw.githubusercontent`.

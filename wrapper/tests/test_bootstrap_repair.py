@@ -588,6 +588,7 @@ def test_legacy_markers_become_per_engine_markers(bootstrap, state):
 
     bootstrap._migrate_legacy_markers(config)
 
+    # Only the engines that existed then — Pocket was never on such a machine.
     expected = {"deps-classic", "engine-f5", "engine-xtts", "engine-moss", "model-xtts", "model-moss"}
     expected |= {f"model-f5-{lang}" for lang in config.languages}
     assert set(_markers(state)) == expected

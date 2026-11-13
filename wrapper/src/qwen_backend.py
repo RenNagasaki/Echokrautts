@@ -29,6 +29,7 @@ import numpy as np
 from . import hfcache, ndjson, progress, selftest
 from .config import Config, load_config
 from .inline_ref import ConditioningCache, InlineReference
+from .streaming import drain_stream
 
 DEFAULT_SAMPLE_RATE = 24000
 
@@ -215,8 +216,7 @@ class QwenWorker:
         speed: float,
         language: Optional[str] = None,
     ) -> np.ndarray:
-        parts = list(self.infer_stream(ref_file, ref_text, gen_text, speed, language))
-        return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+        return drain_stream(self.infer_stream(ref_file, ref_text, gen_text, speed, language))
 
     def transcribe(self, audio_path: Path) -> str:
         """ASR fallback for a sample without sidecar — ICL needs the text."""

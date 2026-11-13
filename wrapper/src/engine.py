@@ -306,6 +306,14 @@ def _default_factory(config: Config) -> WorkerFactory:
 
         return make_qwen
 
+    if config.tts_backend == "pocket":
+        def make_pocket(worker_id: int, device: str) -> WorkerProtocol:
+            from .pocket_backend import PocketWorker  # lazy: pocket-tts / torch
+
+            return PocketWorker(config, device)
+
+        return make_pocket
+
     if config.tts_backend == "moss":
         def make_moss(worker_id: int, device: str) -> WorkerProtocol:
             # Two runtimes, same weights: ONNX is ~2.5x faster on the CPU and
