@@ -22,7 +22,7 @@ wrapper/*.zip
 
 # Docs and one-click starters are for the bare-metal install, not the image.
 README.md
-CLAUDE.md
+**/CLAUDE.md
 THIRD_PARTY_LICENSES.md
 licenses
 start-*.bat

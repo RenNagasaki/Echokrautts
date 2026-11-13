@@ -1,0 +1,75 @@
+# HTTP-Schicht (`wrapper/src/server.py` und Umfeld)
+Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
+
+## Module
+- `src/inline_ref.py` — **Inline-Referenz (2026-11-08, Plan `echokraut/docs/plans/game-voice-reference.md`
+  §2.4, Phase 3).** `/tts` nimmt statt `sample` auch `ref_audio` (base64 PCM s16le 24 kHz mono) +
+  `ref_text` (Pflicht, Spieltext) + optional `ref_ids`. `build_reference` → `InlineReference`
+  (`voice_id` = sha256 der Clip-IDs, ohne IDs von Audio+Text; Text und Audio NICHT im repr). **Nur RAM:**
+  kein `samples/`, kein Temp-File, die `SampleService` (Sidecar, ASR-Fallback, Transkript-Cache) wird
+  für Inline nie gefragt. Der Worker bekommt das OBJEKT statt `str(path)` (`engine._worker_ref`) und
+  meldet `supports_inline_reference`; `Engine.supports_inline_reference` ist alles-oder-nichts über den
+  Pool → `/health inline_reference`, sonst `/tts` 501. `ConditioningCache` = LRU je Worker
+  (`inline_ref_cache_size`). Grenzen `inline_ref_max_seconds` (15 s; F5s Budget `22 - ref_s` würde bei
+  langer Referenz negativ).
+  **Je Engine geprüft (Quellen gelesen, nicht live):** ⚠ **F5 `F5TTS.infer` schreibt bei JEDER neuen
+  Referenz eine Temp-WAV** (`preprocess_ref_audio_text`, f5-tts 1.1.22) → `F5TTSWorker._infer_inline`
+  ruft `infer_batch_process((tensor, sr), …)` direkt und wiederholt nur Satzende + `max_chars`-Formel
+  von `infer_process` (kein Stille-Trimmen: würde Audio und Text entkoppeln). **XTTS**
+  `_inline_latents` baut `get_conditioning_latents` aus `get_speaker_embedding` +
+  `get_gpt_cond_latents` (Tensoren, 22050 Hz, Längen 6/6 = coqui-Defaults). **MOSS ONNX**
+  `_encode_inline` = Vendor-`encode_reference_audio` ohne `torchaudio.load` (eine `codec_encode`-Session).
+  **MOSS PyTorch: NICHT unterstützt** — `NanoTTSService.synthesize_stream` verlangt einen existierenden
+  Pfad. **Live (GPU) noch ungetestet.**
+- `src/asr.py` — `whisper_transcribe(audio, sr, lang)` für **`POST /asr-check`** (Audio rein, `{text,
+  seconds}` raus, nichts gespeichert, ≤ 30 s). Nutzt F5s Whisper-Pipeline mit `{"raw", "sampling_rate"}`,
+  **wenn f5-tts installiert ist** (eine Whisper im VRAM), sonst eine eigene `transformers`-Pipeline mit
+  gleichem Modell/Argumenten (Lazy-Install: unter XTTS/MOSS/Qwen fehlt f5-tts, 2026-11-12)
+  — NIE `F5TTSWorker.transcribe` (geht über die Temp-WAV). In der Engine injizierbar (`asr=`), im
+  Server per `asyncio.Lock` serialisiert (Pipeline ist global, nicht threadsicher; asyncio statt
+  Thread-Lock, damit Wartende keine Executor-Threads der TTS-Worker blockieren), 503 ab `max_queue`.
+- `src/server.py` — `create_app(config, engine=None)`: lifespan builds+starts engine, emits `ready`,
+  parent-PID watchdog. Endpoints: `/tts` (StreamingResponse), `/samples`, `/languages`, `/cancel/{id}`,
+  `/jobs/{id}`, `/health`, `/asr-check`, `/shutdown`, `/` (web UI). Optional Bearer `api_key`.
+  - **`TtsRequest.format`** (`"pcm"` default · `"wav"`): wav **buffers the whole clip** and prepends
+    a RIFF header (`src/wav.py`), because a browser cannot play headerless PCM. Streaming is given
+    up knowingly in that mode — a correct header needs the total length, and the alternative (a
+    header claiming an unknown size) is honoured inconsistently across browsers. Validation,
+    admission, job and cancel are identical on both paths; an unknown format is a 400.
+  - **`/languages`** answers `{active, options, locked, reason}`. It exists so the UI does not have
+    to re-implement the backend rule: F5 loads one finetune per process (→ `locked: true`, options =
+    just the active language), XTTS is multilingual in one model (→ all `XTTS_LANGUAGES`).
+  - **`/` serves `src/static/index.html` and is the ONE endpoint not behind the API key** — you have
+    to be able to load the page in order to type the key into it; everything the page then calls is
+    protected as usual. Missing file → 404 JSON, never a crash.
+- `src/static/index.html` — the built-in test page: one self-contained file, no build step, no CDN
+  (must work offline and in the container). Requests `format:"wav"` and plays the blob in an
+  `<audio>` element; revokes the previous blob URL on each run or every generation leaks one. Key is
+  kept in `localStorage`. Ships in the image via `COPY wrapper/src ./src`.
+  - **Schickt `speed` UND `nfe_step`** (seit 2026-09-07). Das Feld war im `/tts`-Body längst da, aber
+    nur über die HTTP-API erreichbar — weshalb der Hörvergleich 32 gegen 16 nie gemacht wurde.
+    `nfe_step` ist der billigste Tempo-Hebel: halbe Schrittzahl ≈ halbe GPU-Arbeit (5090, gleicher
+    Satz: rtf 0,32 bei 32 gegen 0,17 bei 16). Es ist **F5-only** — XTTS klont aus dem Audio und
+    ignoriert den Wert, das Feld wird dort also deaktiviert statt still wirkungslos zu sein. Die
+    Statuszeile nennt den benutzten Wert neben dem rtf, damit ein A/B-Lauf sich selbst dokumentiert.
+  - **`server.TtsRequest` begrenzt seither `speed` (0 < s ≤ 3) und `nfe_step` (4…128).** Beide gehen
+    unverändert in die Engine, und beide sind jetzt Formularfelder: `speed = 0` ist nicht langsam
+    sondern undefiniert, und ein riesiger `nfe_step` belegt einen Worker minutenlang (der Pool gibt
+    genau einen je Anfrage aus) — auf einer geteilten Instanz ein billiger Stillstand.
+- `src/ratelimit.py` — `RateLimiter` (sliding one-hour window; `rate_limit_per_hour` global +
+  `rate_limit_per_ip_per_hour`, both 0 = off) + `client_address()`. **Not back-pressure:**
+  `engine.admit()` answers 503 "busy now", this answers **429** "your share for this hour" — and it
+  is checked BEFORE `admit()` so a rejected caller never occupies queue space (test asserts
+  `_pending` is unchanged). Only `/tts` is limited; `/samples`, `/languages`, `/health` and the UI
+  stay open or the page locks itself out. Four decisions that are easy to get wrong: **sliding**
+  window (fixed buckets let a caller spend two quotas across the boundary); **only accepted requests
+  are counted** (counting rejections lets a hammering client extend its own lockout forever); both
+  counters are charged **together or not at all** (else the per-IP window drains while the global
+  limit does the rejecting); `X-Forwarded-For` only with `trust_forwarded_for` (otherwise any caller
+  invents an address per request and the per-IP limit is worthless). Memory: entries are pruned on
+  their own check, plus a **periodic sweep** (`SWEEP_EVERY`, injectable) for clients that go quiet —
+  they are never checked again, so without it the table aged only by hitting `MAX_TRACKED_CLIENTS`.
+  The clock is `time.monotonic` (an NTP/DST jump must not hand out free quota) and injectable, so a
+  one-hour window is tested in microseconds.
+- `src/wav.py` — `wav_header()` / `wrap_pcm()`: the 44-byte canonical RIFF header, hand-written and
+  unit-tested against stdlib `wave` (a parser accepting it is the actual contract).

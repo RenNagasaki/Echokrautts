@@ -142,3 +142,9 @@ def test_archive_entries_are_readable(archive):
     """A zip whose entries cannot be read is a zip nobody can install."""
     assert archive["zip"].testzip() is None
     assert archive["zip"].read("config.json").strip().startswith(b"{")
+
+
+def test_developer_notes_stay_out(archive):
+    """The per-directory CLAUDE.md files are for development, not for users."""
+    assert not any(n.rsplit("/", 1)[-1] == "CLAUDE.md" for n in archive["names"])
+    assert "src/engine.py" in archive["names"]

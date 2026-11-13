@@ -48,6 +48,10 @@ DEFAULT_OUTPUT = WRAPPER_DIR / "EchokrauTTS.zip"
 # arbitrary but must stay >= 1980 (the zip epoch).
 FIXED_TIMESTAMP = (2026, 1, 1, 0, 0, 0)
 
+# Developer notes that git tracks inside wrapper/ but a user install has no use
+# for (the CLAUDE.md files of the per-directory doc split). Matched by basename.
+DEV_ONLY_NAMES = frozenset({"CLAUDE.md"})
+
 
 def collect_files(wrapper_dir: Path = WRAPPER_DIR) -> list[str]:
     """Wrapper-relative paths to ship, sorted.
@@ -71,6 +75,8 @@ def collect_files(wrapper_dir: Path = WRAPPER_DIR) -> list[str]:
             continue
         rel = line[len(prefix):]
         if not (wrapper_dir / rel).is_file():  # deleted but still in the index
+            continue
+        if rel.rsplit("/", 1)[-1] in DEV_ONLY_NAMES:
             continue
         names.add(rel)
     return sorted(names)
