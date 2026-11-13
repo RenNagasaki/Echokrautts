@@ -43,7 +43,9 @@ python wrapper/bootstrap/bootstrap.py --start --parent-pid <host_pid>
 
 The bootstrap runs a fixed 6-step sequence (obtain `uv` → pin Python → detect GPU → install deps →
 preload models → serve) and reports each step as an NDJSON `progress` event on stdout. When the
-server is listening it emits a `ready` event with host/port/backend. **Only the active engine and
+server is listening it emits a `ready` event with host/port/backend. Human-readable `message` texts of
+`progress`/`log`/`error` events follow the client language (`--ui-language`, default: `--language`;
+en/de/fr/ja, else English); localized events also carry a stable `key` — match on that, never on the text. **Only the active engine and
 its weights are installed** (see [TTS backends](#tts-backends)); a switch installs the next one on
 the following start.
 
@@ -117,6 +119,7 @@ no separate Docker configuration schema. The ones that actually matter in a cont
 | --- | --- | --- |
 | `F5W_TTS_BACKEND` | `xtts` | `xtts` = XTTS-v2, clones from the sample alone, multilingual per request. `f5` = F5-TTS, loads **one** language finetune per process and needs a transcript (or ASR) for the reference clip. `moss` = MOSS-TTS-Nano, multilingual and streaming like XTTS, no transcript needed, and small enough to run on the CPU — but it generates slower than real time, so the consumer has to buffer (see `F5W_MOSS_STREAM`). |
 | `F5W_LANGUAGE` | `de` | F5: which finetune is loaded at startup. XTTS: the fallback when a request omits `language`. |
+| `F5W_UI_LANGUAGE` | unset (= `F5W_LANGUAGE`) | Language of the NDJSON log/progress/error texts (`en`/`de`/`fr`/`ja`, anything else → English). |
 | `F5W_XTTS_FP16` | unset (`false`) | XTTS half precision, ~1.4× faster. CUDA only — silently ignored on CPU. |
 | `F5W_API_KEY` | unset | Requires `Authorization: Bearer <key>` on every endpoint. **Set it if the port is reachable from anywhere but the host** — the server binds `0.0.0.0`. |
 | `F5W_MAX_WORKERS` | `1` | Worker-pool ceiling. Each worker is a full model copy on the device, and one request is served by exactly one worker — more workers buy **concurrency, not speed**. Raise it only if several requests really arrive at once; free VRAM (`(free − reserve) ÷ per_job`) may still cap the count lower. `null` = derive it from VRAM, at most 4. |

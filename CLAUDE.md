@@ -11,7 +11,7 @@ longer exists.)
 ## Build / Test
 - Tooling: `uv` (at `~/.local/bin/uv`) + system Python 3.12. No dotnet here.
 - **Unit tests** (mock torch/f5-tts, run anywhere): `wrapper/.venv-test` with `pytest pytest-asyncio
-  httpx fastapi numpy`, then `.venv-test/Scripts/python -m pytest -q` → **529 passed, 3 skipped** (2026-11-13; auf macOS fallen 5 Tests in `test_bootstrap_rocm_windows.py` vorbestehend rot, weil der Bootstrap darwin ablehnt)
+  httpx fastapi numpy`, then `.venv-test/Scripts/python -m pytest -q` → **606 passed, 3 skipped** (2026-11-13; auf macOS fallen 5 Tests in `test_bootstrap_rocm_windows.py` vorbestehend rot, weil der Bootstrap darwin ablehnt)
 - **Prüfkommando: `node .claude/verify.js`** (gitignored, maschinen-lokal) — ruft die Suite im
   `.venv-test` auf und lässt auf macOS genau `test_bootstrap_rocm_windows.py` aus (Grund oben).
   (skip = symlink test, Windows privilege). Suite must stay green.
@@ -35,12 +35,12 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 
 | Bereich | Datei |
 |---|---|
-| Wrapper-Kern: config, engines.py, models, hfcache, ndjson, progress, samples, gpu_detect, engine, jobs, voicepack | `wrapper/src/CLAUDE.md` |
+| Wrapper-Kern: config, engines.py, models, hfcache, ndjson, progress, samples, gpu_detect, engine, jobs, i18n (Nutzertexte) | `wrapper/src/CLAUDE.md` |
 | HTTP-Schicht: server, Web-UI, ratelimit, wav, inline_ref, asr | `docs/claude/http-api.md` |
 | Engines F5/XTTS/Qwen/Pocket, Custom-Modell, Sprachen | `docs/claude/engines.md` |
 | MOSS (PyTorch + ONNX, Streaming, Knistern, Sprache der Referenz) | `docs/claude/moss.md` |
 | Bootstrap: Installation, Lazy-Install, venv-Gruppen, Marker, Instanz-Lock, Download-Fortschritt | `wrapper/bootstrap/CLAUDE.md` |
-| Docker-Image + GitHub-Actions | `docker/CLAUDE.md` |
+| Docker-Image + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
 | Windows-Test vom Mac, Pocket-Mirror | `tools/CLAUDE.md` |
 
 ## Release-Asset bauen (`build-release-zip.py`, Repo-Root)

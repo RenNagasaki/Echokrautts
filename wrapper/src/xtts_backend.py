@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import hfcache, ndjson, progress, selftest
+from . import hfcache, i18n, ndjson, progress, selftest
 from .config import Config, load_config
 from .inline_ref import ConditioningCache, InlineReference
 
@@ -165,7 +165,7 @@ def _resolve_custom_model_dir(config: Config) -> str | None:
     ):
         # log_once: the resolver runs once per worker (pool of n) — a plain log
         # would print the same line n times.
-        ndjson.log_once(f"Nutze eigenes XTTS-Modell: {d}")
+        ndjson.log_once(i18n.t("model.custom", engine="XTTS", name=d))
         return str(d)
     return None
 
@@ -372,10 +372,10 @@ def download_model(config: Config) -> None:
     config.models_path.mkdir(parents=True, exist_ok=True)
     mp = progress.ModelProgress()
     mp.stage("XTTS-v2: ")
-    ndjson.log("Lade XTTS-v2-Modell …")
+    ndjson.log(i18n.t("model.loading", name="XTTS-v2"))
     with mp.patch():
         _resolve_model_dir(config)
-    ndjson.log("XTTS-v2-Modell bereit")
+    ndjson.log(i18n.t("model.ready", name="XTTS-v2"))
 
 
 if __name__ == "__main__":
@@ -388,5 +388,5 @@ if __name__ == "__main__":
         download_model(load_config())
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"xtts model download failed: {exc}", fatal=True)
+        ndjson.error(i18n.t("model.download_failed", name="XTTS-v2", error=exc), fatal=True)
         raise SystemExit(1)

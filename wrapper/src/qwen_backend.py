@@ -26,7 +26,7 @@ from typing import Iterator, Optional
 
 import numpy as np
 
-from . import hfcache, ndjson, progress, selftest
+from . import hfcache, i18n, ndjson, progress, selftest
 from .config import Config, load_config
 from .inline_ref import ConditioningCache, InlineReference
 from .streaming import drain_stream
@@ -145,7 +145,7 @@ class QwenWorker:
             ):
                 pass
         except Exception as exc:  # noqa: BLE001 — see docstring
-            ndjson.log_once(f"Qwen: Aufwärmen fehlgeschlagen ({exc}) — erste Zeile wird langsamer", level="warning")
+            ndjson.log_once(i18n.t("engine.warmup_failed", name="Qwen", error=exc), level="warning")
 
     # ------------------------------------------------------------ prompt
     def _prompt(self, ref: "str | InlineReference", ref_text: str, xvec: bool):
@@ -191,8 +191,7 @@ class QwenWorker:
             # ICL cannot work without the transcript. Speaker embedding only
             # sounds less like the reference, but it is audible, not a 500.
             ndjson.log_once(
-                "Qwen: Referenz ohne Transkript — nutze nur das Sprecher-Embedding "
-                "(xvec_only, klingt weniger nach der Referenz)",
+                i18n.t("qwen.no_ref_text"),
                 level="warning",
             )
         prompt = self._prompt(ref_file, ref_text, xvec)
@@ -259,12 +258,12 @@ def download_model(config: Config) -> None:
     target = _model_dir(config)
     mp = progress.ModelProgress()
     mp.stage(f"{repo.split('/')[-1]}: ")
-    ndjson.log(f"Lade {repo} …")
+    ndjson.log(i18n.t("model.loading", name=repo))
     with mp.patch():
         from huggingface_hub import snapshot_download  # lazy: imported inside the patch
 
         snapshot_download(repo_id=repo, local_dir=str(target))
-    ndjson.log(f"{repo} bereit")
+    ndjson.log(i18n.t("model.ready", name=repo))
 
 
 if __name__ == "__main__":
@@ -277,5 +276,5 @@ if __name__ == "__main__":
         download_model(load_config())
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"qwen model download failed: {exc}", fatal=True)
+        ndjson.error(i18n.t("model.download_failed", name="Qwen", error=exc), fatal=True)
         raise SystemExit(1)

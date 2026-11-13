@@ -60,3 +60,27 @@ gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-R
   the `matrix` context is NOT available in a job-level `if` — variants cannot be filtered otherwise.
 - ⚠ **Not yet built/verified anywhere** — no Docker on the dev machine. First real proof is a
   `workflow_dispatch` run on GitHub (use the test workflow first: it pushes nothing).
+
+## Voice-Pack beim Container-Start (`wrapper/src/voicepack.py`)
+- `src/voicepack.py` — first-start voice download. `ensure_voicepack(config, opener=None)` is a no-op
+  when `samples` already holds **audio** (sidecar `.txt` files alone do NOT count — that folder is
+  still unusable) or when `voicepack_auto_download` is false; otherwise it fetches the newest pack
+  and unpacks it into `samples_path`. **`pick_release` filters by TAG PREFIX
+  (`EK-VoicePack-`), never GitHub's `/releases/latest`** — that repo also publishes plugin releases,
+  and the newest release overall is usually one (verified live 2026-08-07: newest = `0.19.3.0`,
+  picked = `EK-VoicePack-1.1.0`). `version_key` compares numerically per segment so `1.10.0` beats
+  `1.9.0`. Drafts/prereleases skipped. The asset is **streamed to a `.part` file next to the samples
+  folder** (>100 MB — not held in memory; a partial file must never look like content, and it is
+  removed in a `finally`), progress every ~5%. `_safe_members` is a **zip-slip guard**: absolute
+  paths, `..` and anything resolving outside the target are skipped, not trusted. **Never raises** —
+  no voices is recoverable by dropping in a wav, a wrapper that refuses to start is not.
+  ⚠ **NUR aus `docker/entrypoint.sh` aufgerufen — der native Bootstrap holt seit 2026-09-10 KEINE
+  Stimmen mehr** (User-Entscheidung: „Docker sollte voicepack selber laden, standalone nicht“). Die
+  Stimmen gehören dem Echokraut-Plugin, das sie selbst installiert, und eine native Installation wird
+  immer von diesem Plugin gefahren — der Wrapper wäre dort ein zweiter Schreiber im selben Ordner.
+  Im Container gibt es kein Plugin und ein leeres Volume macht jedes `/tts` zu einem 404, deshalb
+  bleibt der Weg dort. Ein Test in `test_bootstrap_repair.py` prüft die abgesetzten BEFEHLE, nicht die
+  Existenz des Moduls — das Modul bleibt ja, also würde nur der Aufruf einen Rückfall verraten.
+  Entry point `python -m src.voicepack`. **Live-verified
+  2026-08-07:** 523 files (260 wav + 262 txt sidecars + 1 csv, flat, no top-level folder) in ~5 s,
+  `SampleService` then lists 260 voices; rerun skips; no `.part` left behind.

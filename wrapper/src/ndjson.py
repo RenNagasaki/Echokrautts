@@ -31,6 +31,11 @@ def _write(obj: dict[str, Any]) -> None:
     # the host can measure when things happen — e.g. per-request timing. Additive
     # and never overrides an explicit ``ts`` a caller already set.
     obj.setdefault("ts", datetime.now(timezone.utc).isoformat(timespec="milliseconds"))
+    # A localized text (src/i18n.py) also travels as its stable catalog key, so
+    # a consumer never has to match a message that changes with the language.
+    key = getattr(obj.get("message"), "key", None)
+    if key:
+        obj.setdefault("key", key)
     line = json.dumps(obj, ensure_ascii=False)
     with _lock:
         # Reconfigure lazily in case the parent did not set PYTHONUTF8.
@@ -126,10 +131,9 @@ def warn_ignored_speed(engine_name: str, speed: float) -> None:
     the outside, and logging it per request would drown the log.
     """
     if speed != 1.0:
-        log_once(
-            f"{engine_name} kennt keinen speed-Parameter — der Wert wird ignoriert",
-            level="warning",
-        )
+        from . import i18n
+
+        log_once(i18n.t("engine.speed_ignored", name=engine_name), level="warning")
 
 
 def reset_log_once() -> None:

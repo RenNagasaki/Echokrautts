@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import hfcache, ndjson, progress
+from . import hfcache, i18n, ndjson, progress
 from .config import Config, load_config
 
 
@@ -73,7 +73,7 @@ def resolve_custom_model(config: Config) -> Optional[ResolvedModel]:
     arch_file = d / "arch.txt"
     arch = arch_file.read_text(encoding="utf-8").strip() if arch_file.is_file() else ""
     # log_once: same resolver runs per worker (pool of n) — see ndjson.log_once.
-    ndjson.log_once(f"Nutze eigenes F5-Modell: {Path(ckpt).name}")
+    ndjson.log_once(i18n.t("model.custom", engine="F5", name=Path(ckpt).name))
     return ResolvedModel(
         arch=arch or "F5TTS_Base",
         ckpt_file=ckpt,
@@ -141,7 +141,7 @@ def download_all(config: Config, languages: Optional[list[str]] = None) -> None:
             if languages is not None and lang not in languages:
                 continue
             mp.stage(f"{lang}: ")
-            ndjson.log(f"Lade Modell '{lang}' …")
+            ndjson.log(i18n.t("model.loading", name=f"F5 ({lang})"))
             if entry.get("hf_repo"):
                 resolve_model(config, lang)
             else:
@@ -149,7 +149,7 @@ def download_all(config: Config, languages: Optional[list[str]] = None) -> None:
                 from f5_tts.api import F5TTS  # lazy
 
                 F5TTS(model=entry.get("arch", "F5TTS_v1_Base"), hf_cache_dir=str(config.models_path))
-            ndjson.log(f"Modell '{lang}' bereit")
+            ndjson.log(i18n.t("model.ready", name=f"F5 ({lang})"))
 
 
 if __name__ == "__main__":
@@ -165,5 +165,5 @@ if __name__ == "__main__":
         download_all(cfg, only)
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"model download failed: {exc}", fatal=True)
+        ndjson.error(i18n.t("model.download_failed", name="F5", error=exc), fatal=True)
         raise SystemExit(1)

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from pathlib import Path
 
-from . import engines, ndjson, wav
+from . import engines, i18n, ndjson, wav
 from .config import Config, load_config
 from .engine import Engine, EngineFailed, QueueFull, Reference, TtsParams
 from .gpu_detect import detect_backend
@@ -229,8 +229,7 @@ def create_app(
             # engine is injected, i.e. in tests, to avoid touching a real port.)
             if _port_in_use(config.host, config.port):
                 ndjson.error(
-                    f"port {config.host}:{config.port} already in use — "
-                    f"is another wrapper instance still running?",
+                    i18n.t("server.port_in_use", host=config.host, port=config.port),
                     fatal=True,
                 )
                 raise RuntimeError("port already in use")

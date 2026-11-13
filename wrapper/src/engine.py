@@ -32,7 +32,7 @@ from typing import AsyncIterator, Callable, Iterator, Optional, Protocol, Union
 
 import numpy as np
 
-from . import audio_compat, engines, ndjson, selftest
+from . import audio_compat, engines, i18n, ndjson, selftest
 from .asr import PcmTranscriber, whisper_transcribe
 from .config import Config
 from .gpu_detect import Detection
@@ -330,8 +330,7 @@ def _default_factory(config: Config) -> WorkerFactory:
                 if usable:
                     return moss_onnx_backend.MossOnnxWorker(config, device)
                 ndjson.log_once(
-                    f"MOSS: ONNX nicht verfuegbar ({reason}) — nutze PyTorch, "
-                    "das ist etwa 2,5x langsamer",
+                    i18n.t("engine.moss_onnx_fallback", reason=reason),
                     level="warning",
                 )
             from .moss_backend import MossWorker  # lazy: moss runtime/torch
@@ -470,14 +469,14 @@ class Engine:
                     # An engine without a CPU path (Qwen: CUDA graphs) must not be
                     # "rescued" onto the CPU — it would run, unusably slowly, and
                     # look like the wrapper's fault. Say what failed instead.
-                    raise RuntimeError(
-                        f"{engines.spec_for(self._config.tts_backend).name} konnte auf "
-                        f"{device}/{self.backend} nicht starten ({reason}). Diese Engine "
-                        "läuft nicht auf der CPU — wähle XTTS, F5 oder MOSS."
-                    )
+                    raise RuntimeError(i18n.t(
+                        "engine.gpu_only_failed",
+                        name=engines.spec_for(self._config.tts_backend).name,
+                        device=device, backend=self.backend, reason=reason,
+                    ))
                 if reason:
                     ndjson.log(
-                        f"{device}/{self.backend} {reason}; worker {i} falling back to CPU",
+                        i18n.t("engine.device_fallback", device=device, backend=self.backend, reason=reason, worker=i),
                         level="warning",
                     )
                     device = "cpu"
@@ -497,8 +496,7 @@ class Engine:
         effective = getattr(self._workers[0], "device", None) if self._workers else None
         if effective and effective != self.device:
             ndjson.log(
-                f"{self._config.tts_backend} läuft auf {effective}, "
-                f"obwohl {self.device} erkannt wurde",
+                i18n.t("engine.runs_on", backend=self._config.tts_backend, effective=effective, device=self.device),
             )
             self.device = effective
 
@@ -763,9 +761,7 @@ class Engine:
             return
         self._fatal = message
         ndjson.error(
-            f"fatal device error, the GPU context of this process is unusable — "
-            f"exiting with code {EXIT_RESTART_REQUIRED} so the host restarts the "
-            f"wrapper: {message}",
+            i18n.t("engine.fatal_device", code=EXIT_RESTART_REQUIRED, error=message),
             fatal=True,
         )
         self._on_fatal()

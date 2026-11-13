@@ -34,7 +34,7 @@ from pathlib import Path
 WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
-from src import engines, gpu_detect, instance, ndjson, procutil  # noqa: E402
+from src import engines, gpu_detect, i18n, instance, ndjson, procutil  # noqa: E402
 from src.config import load_config  # noqa: E402
 
 TOTAL_STEPS = 6
@@ -154,14 +154,10 @@ def _claim_install_folder() -> None:
     try:
         stopped = instance.take_over(_INSTANCE_LOCK, instance.terminate)
     except TimeoutError as exc:
-        raise FatalError(
-            f"Ein anderer EchokrauTTS-Bootstrap (pid {exc.args[0]}) läuft in diesem Ordner "
-            "und ließ sich nicht beenden. Beende ihn im Task-Manager und versuche es erneut."
-        ) from exc
+        raise FatalError(i18n.t("boot.takeover_failed", pid=exc.args[0])) from exc
     if stopped is not None:
         ndjson.log(
-            f"Ein anderer Bootstrap (pid {stopped}) lief noch in diesem Ordner — beendet, "
-            "dieser Lauf übernimmt",
+            i18n.t("boot.took_over", pid=stopped),
             level="warning",
         )
     _stop_stale_processes()
@@ -184,8 +180,7 @@ def _stop_stale_processes(wait: float = 10.0) -> None:
         if not pids:
             return
         ndjson.log(
-            f"Beende {len(pids)} verwaiste(n) Prozess(e) aus der Installation "
-            f"(pid {', '.join(map(str, pids))})",
+            i18n.t("boot.stale_stopped", count=len(pids), pids=", ".join(map(str, pids))),
             level="warning",
         )
         for pid in pids:
@@ -197,7 +192,7 @@ def _stop_stale_processes(wait: float = 10.0) -> None:
                 return
             time.sleep(0.25)
     except Exception as exc:  # noqa: BLE001 — best effort, see docstring
-        ndjson.log(f"Aufräumen verwaister Prozesse fehlgeschlagen: {exc}", level="warning")
+        ndjson.log(i18n.t("boot.stale_failed", error=exc), level="warning")
 
 
 # --------------------------------------------------------------------- state
@@ -286,7 +281,7 @@ def _foundation_problem(group: str, config, torch_version: str) -> str | None:
     """
     py = _venv_python(group)
     if not py.exists():
-        return "venv fehlt"
+        return "venv missing"
     return _problem_of(_verify_foundation, str(py), config, torch_version, group)
 
 
@@ -308,7 +303,7 @@ def _problem_of(check, *args) -> str | None:
     except FatalError as exc:
         return str(exc).split(".")[0]
     except OSError as exc:  # venv present but unusable (permissions, half-deleted)
-        return f"venv nicht ausführbar: {exc}"
+        return f"venv not executable: {exc}"
     return None
 
 
@@ -334,7 +329,7 @@ def _download(url: str, dest: Path, index: int, step: str, message: str) -> None
     try:
         urllib.request.urlretrieve(url, dest, reporthook=hook)  # noqa: S310 (HTTPS)
     except OSError as exc:
-        raise FatalError(f"download failed: {url} ({exc})") from exc
+        raise FatalError(i18n.t("boot.download_failed", url=url, error=exc)) from exc
 
 
 # ------------------------------------------------------------- platform bits
@@ -343,7 +338,7 @@ def _platform_key() -> str:
         return "win"
     if sys.platform.startswith("linux"):
         return "linux"
-    raise FatalError(f"unsupported platform: {sys.platform} (Windows/Linux only)")
+    raise FatalError(i18n.t("boot.unsupported_platform", platform=sys.platform))
 
 
 def _uv_path() -> Path:
@@ -370,7 +365,7 @@ def _run_uv(args: list[str], index: int, step: str) -> None:
 def step_uv() -> None:
     index, step = 1, "uv"
     if _uv_path().exists() or _is_done(step):
-        ndjson.progress(index, TOTAL_STEPS, step, "uv vorhanden", skipped=True)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.uv_present"), skipped=True)
         return
     # Use a uv already on PATH if present (still record so reinstall is fast).
     on_path = shutil.which("uv")
@@ -378,14 +373,14 @@ def step_uv() -> None:
         UV_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copy2(on_path, _uv_path())
         _mark_done(step)
-        ndjson.progress(index, TOTAL_STEPS, step, "uv von PATH übernommen", done=True)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.uv_from_path"), done=True)
         return
 
-    ndjson.progress(index, TOTAL_STEPS, step, "Beschaffe uv …")
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.uv_fetching"))
     key = _platform_key()
     asset, inner = UV_ASSETS[key]
     archive = STATE_DIR / asset
-    _download(f"{UV_RELEASE}/{asset}", archive, index, step, "Lade uv …")
+    _download(f"{UV_RELEASE}/{asset}", archive, index, step, i18n.t("step.uv_downloading"))
 
     UV_DIR.mkdir(parents=True, exist_ok=True)
     if asset.endswith(".zip"):
@@ -403,24 +398,24 @@ def step_uv() -> None:
         os.chmod(_uv_path(), 0o755)
     archive.unlink(missing_ok=True)
     _mark_done(step)
-    ndjson.progress(index, TOTAL_STEPS, step, "uv installiert", done=True)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.uv_installed"), done=True)
 
 
 def step_python(version: str) -> None:
     index, step = 2, "python"
     if _is_done(step):
-        ndjson.progress(index, TOTAL_STEPS, step, f"Python {version}", skipped=True)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.python_present", version=version), skipped=True)
         return
-    ndjson.progress(index, TOTAL_STEPS, step, f"Installiere Python {version} …")
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.python_installing", version=version))
     _run_uv(["python", "install", version], index, step)
     _mark_done(step)
-    ndjson.progress(index, TOTAL_STEPS, step, f"Python {version} bereit", done=True)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.python_ready", version=version), done=True)
 
 
 def step_detect(config) -> gpu_detect.Detection:
     index, step = 3, "detect"
     cache = STATE_DIR / "detection.json"
-    ndjson.progress(index, TOTAL_STEPS, step, "Erkenne GPU/Backend …")
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.detecting"))
     det = gpu_detect.detect_backend(config)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     cache.write_text(
@@ -474,12 +469,7 @@ def _create_venv(
             locked = "os error 5" in str(exc) or "Zugriff verweigert" in str(exc)                 or "Access is denied" in str(exc) or "being used by another process" in str(exc)
             if not locked or attempt == attempts:
                 if locked:
-                    raise FatalError(
-                        "Das venv-Verzeichnis ist gesperrt und konnte nicht ersetzt werden. "
-                        "Meist läuft noch ein EchokrauTTS-Server oder ein Virenscanner hält die "
-                        "Dateien. Beende den laufenden Server (oder starte den Rechner neu) und "
-                        "versuche es erneut. Ursprungsfehler: " + str(exc)
-                    ) from exc
+                    raise FatalError(i18n.t("boot.venv_locked", error=exc)) from exc
                 raise
             # Says what is happening NOW (waiting), not what is about to
             # happen — the previous wording announced the next attempt before
@@ -487,8 +477,7 @@ def _create_venv(
             # gaps in the log look like hangs.
             ndjson.progress(
                 index, TOTAL_STEPS, step,
-                f"venv-Verzeichnis gesperrt, warte {delay:.0f}s "
-                f"(Versuch {attempt}/{attempts} fehlgeschlagen) …",
+                i18n.t("step.venv_locked_wait", delay=f"{delay:.0f}", attempt=attempt, attempts=attempts),
             )
             time.sleep(delay)
             # Something may have started from the venv since the claim (a
@@ -515,13 +504,13 @@ def _install_engines(config, det, py: str, engine_ids: list[str], index: int, st
         # ROCm on Windows needs its runtime SDK in the venv before torch, and it
         # is installed from wheel URLs too (AMD publishes no index for Windows).
         ndjson.progress(
-            index, TOTAL_STEPS, step, "Installiere ROCm-Laufzeit (Windows) …", percent=5
+            index, TOTAL_STEPS, step, i18n.t("step.rocm_runtime"), percent=5
         )
         _run_uv(["pip", "install", "--python", py, *det.wheel_urls], index, step)
 
     def install_torch(pct: int) -> None:
         ndjson.progress(
-            index, TOTAL_STEPS, step, f"Installiere PyTorch ({det.backend}) …", percent=pct
+            index, TOTAL_STEPS, step, i18n.t("step.torch", backend=det.backend), percent=pct
         )
         if det.torch_wheel_urls:
             _run_uv(["pip", "install", "--python", py, *det.torch_wheel_urls], index, step)
@@ -539,7 +528,7 @@ def _install_engines(config, det, py: str, engine_ids: list[str], index: int, st
     # engine: MOSS needs it but does not declare it (installed --no-deps), and
     # /asr-check needs it under every engine. The pin rides along with EVERY
     # engine install below, so a later addition cannot move it either.
-    ndjson.progress(index, TOTAL_STEPS, step, "Installiere Wrapper-Abhängigkeiten …", percent=30)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.wrapper_deps"), percent=30)
     group = engines.spec_for(engine_ids[0]).group
     _run_uv(
         ["pip", "install", "--python", py, str(WRAPPER_ROOT), _group_transformers(config, group)],
@@ -551,18 +540,18 @@ def _install_engines(config, det, py: str, engine_ids: list[str], index: int, st
     # re-pin is what puts it back. Installed after, any drift would survive.
     for engine_id in engine_ids:
         name = engines.spec_for(engine_id).name
-        ndjson.progress(index, TOTAL_STEPS, step, f"Installiere {name} …", percent=50)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.installing", name=name), percent=50)
         ENGINE_INSTALLERS[engine_id](config, py, index, step)
 
     # Re-pin torch to undo any bump from the engine install, then drop the
     # unused torchcodec (audio loads via torchaudio.load → soundfile on the
     # pinned 2.7.x; torchcodec would re-introduce the FFmpeg requirement).
     install_torch(75)
-    ndjson.progress(index, TOTAL_STEPS, step, "Entferne ungenutztes torchcodec …", percent=85)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.torchcodec_remove"), percent=85)
     procutil.run([str(_uv_path()), "pip", "uninstall", "--python", py, "torchcodec"])
 
     for extra in det.extra_packages:
-        ndjson.progress(index, TOTAL_STEPS, step, f"Installiere {extra} …", percent=90)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.installing", name=extra), percent=90)
         # The torch pin travels WITH the extra. `torch-directml` declares
         # `torch==2.4.1`, so installed on its own it just moved torch and the
         # verification below failed the install (every released version, every
@@ -670,31 +659,31 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
         if spec.id not in installed:
             todo.append(spec.id)
         if not todo and has_marker:
-            ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten vorhanden", skipped=True)
+            ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.deps_present"), skipped=True)
             return
         names = ", ".join(engines.spec_for(e).name for e in todo)
-        ndjson.log(f"Installation wird ergänzt ({names})")
+        ndjson.log(i18n.t("boot.install_extend", names=names))
         _install_engines(config, det, py, todo, index, step)
         # Everything this venv claims to hold, not just what was added: a
         # new engine's resolution can move a package an older one needed.
         _verify_group(py, config, torch_version, sorted(set(installed) | set(todo)), group)
         _mark_done(_deps_marker(group))
         _mark_engines_installed(todo)
-        ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten ergänzt", done=True)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.deps_extended"), done=True)
         return
     if has_marker:
         # The foundation itself is wrong (torch), which no amount of installing
         # fixes. Leaving the markers would hand the broken venv to the model step,
         # which then fails somewhere that explains nothing.
         ndjson.log(
-            f"Vorhandene Installation unbrauchbar ({problem}) — wird neu gebaut",
+            i18n.t("boot.install_rebuild", problem=problem),
             level="warning",
         )
         _clear_done(_deps_marker(group))
         for engine_id in group_engines:
             _clear_done(_engine_marker(engine_id))
 
-    ndjson.progress(index, TOTAL_STEPS, step, "Erstelle venv …")
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.venv_create"))
     # A backend may demand its own interpreter: AMD's native-Windows ROCm wheels
     # are cp312-only, while everything else runs on the configured 3.11. uv
     # fetches a missing Python itself, so this needs no extra step.
@@ -707,7 +696,7 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     _verify_group(py, config, torch_version, [spec.id], group)
     _mark_done(_deps_marker(group))
     _mark_engines_installed([spec.id])
-    ndjson.progress(index, TOTAL_STEPS, step, "Abhängigkeiten installiert", done=True)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.deps_installed"), done=True)
 
 
 def _mark_engines_installed(engine_ids: list[str]) -> None:
@@ -749,7 +738,7 @@ def _install_moss(config, py: str, index: int, step: str) -> None:
     package = spec.get("package")
     if not package:  # explicitly disabled by config → engine simply unavailable
         return
-    ndjson.progress(index, TOTAL_STEPS, step, "Installiere MOSS-TTS-Nano …", percent=65)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.installing", name="MOSS-TTS-Nano"), percent=65)
     _run_uv(["pip", "install", "--python", py, "--no-deps", str(package)], index, step)
     deps = [str(d) for d in (spec.get("deps") or [])]
     if deps:
@@ -759,7 +748,7 @@ def _install_moss(config, py: str, index: int, step: str) -> None:
     # --no-deps and its own requirements never reach the venv.
     onnx_deps = [str(d) for d in ((config.moss_onnx_install or {}).get("deps") or [])]
     if onnx_deps:
-        ndjson.progress(index, TOTAL_STEPS, step, "Installiere ONNX-Runtime …", percent=70)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.installing", name="ONNX Runtime"), percent=70)
         _run_uv(["pip", "install", "--python", py, *onnx_deps], index, step)
 
 
@@ -810,7 +799,7 @@ def _verify_moss_onnx(py: str, config) -> None:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
         raise FatalError(
             "moss onnx runtime missing: " + " | ".join(tail) + ". "
-            "Wird beim naechsten Start nachinstalliert."
+            "It is reinstalled on the next start."
         )
 
 
@@ -835,7 +824,7 @@ def _verify_transformers_version(py: str, requirement: str) -> None:
     if found != [expected]:
         raise FatalError(
             f"transformers verification failed: expected {expected}, found "
-            f"{found[0] if found else (proc.stderr or '').strip()[-200:]}. Wird neu gebaut."
+            f"{found[0] if found else (proc.stderr or '').strip()[-200:]}. The venv is rebuilt."
         )
 
 
@@ -858,7 +847,7 @@ def _verify_import(py: str, label: str, statement: str) -> None:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
         raise FatalError(
             f"{label} verification failed: " + " | ".join(tail) + ". "
-            "Wird beim naechsten Start nachinstalliert."
+            "It is reinstalled on the next start."
         )
 
 
@@ -1014,7 +1003,7 @@ def step_model(config) -> None:
     spec = engines.spec_for(config.tts_backend)
     marker = _model_marker(spec, config.language, config)
     if _is_done(marker):
-        ndjson.progress(index, TOTAL_STEPS, step, "Sprachmodelle vorhanden", skipped=True)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.models_present"), skipped=True)
         return
     py = str(_venv_python(spec.group))
     env = _server_env(config)
@@ -1022,20 +1011,20 @@ def step_model(config) -> None:
     # same "Step 5/6 · model" bar (src.progress.ModelProgress reads these).
     env["F5W_STEP_INDEX"] = str(index)
     env["F5W_STEP_TOTAL"] = str(TOTAL_STEPS)
-    ndjson.progress(index, TOTAL_STEPS, step, f"Lade {spec.name}-Modell …", percent=0)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.model_loading", name=spec.name), percent=0)
     cmd = [py, "-m", spec.model_module]
     if spec.per_language:
         cmd.append("--active-language")
     if _popen_forward(cmd, env) != 0:
-        raise FatalError(f"{spec.name}-Modell-Download fehlgeschlagen (siehe stderr/Log)")
+        raise FatalError(i18n.t("boot.model_failed", name=spec.name))
     # NOT fatal (MOSS's ONNX graphs): the engine falls back to its slower
     # runtime and says so, and a failed optional download must not cost a user
     # an otherwise working install.
     for module in spec.optional_model_modules:
-        ndjson.progress(index, TOTAL_STEPS, step, f"Lade Zusatzmodell ({module}) …", percent=80)
+        ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.extra_model", module=module), percent=80)
         if _popen_forward([py, "-m", module], env) != 0:
             ndjson.log(
-                f"Zusatz-Download {module} fehlgeschlagen — {spec.name} läuft langsamer weiter",
+                i18n.t("boot.extra_model_failed", module=module, name=spec.name),
                 level="warning",
             )
     # NO voice pack here, on purpose (2026-09-10). The voices belong to the
@@ -1045,7 +1034,7 @@ def step_model(config) -> None:
     # where there is no plugin and an empty samples volume means every /tts is
     # a 404; `docker/entrypoint.sh` calls it.
     _mark_done(marker)
-    ndjson.progress(index, TOTAL_STEPS, step, "Sprachmodelle geladen", percent=100, done=True)
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.models_loaded"), percent=100, done=True)
 
 
 def _env_value(value) -> str:
@@ -1115,7 +1104,7 @@ def _server_env(config) -> dict:
 
 def step_serve(config) -> int:
     index, step = 6, "serve"
-    ndjson.progress(index, TOTAL_STEPS, step, f"Starte Server auf {config.host}:{config.port} …")
+    ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.server_start", host=config.host, port=config.port))
     env = _server_env(config)
     cmd = [
         str(_venv_python(engines.spec_for(config.tts_backend).group)), "-m", "uvicorn",
@@ -1155,7 +1144,7 @@ def main(argv: list[str] | None = None) -> int:
         import traceback
 
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"unexpected bootstrap error: {exc}", fatal=True)
+        ndjson.error(i18n.t("boot.unexpected", error=exc), fatal=True)
         return 1
 
 

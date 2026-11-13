@@ -30,7 +30,7 @@ from typing import Iterator, Optional
 
 import numpy as np
 
-from . import hfcache, ndjson, progress, selftest
+from . import hfcache, i18n, ndjson, progress, selftest
 from .config import Config, load_config
 from .inline_ref import ConditioningCache, InlineReference
 from .streaming import drain_stream
@@ -62,7 +62,7 @@ def decode_steps(config: Config) -> int:
     decided the small model is offered with 4 and 8 only."""
     steps = int(config.pocket_decode_steps)
     if layers(config) == 6 and steps < 4:
-        ndjson.log_once("Pocket 6 Layer: decode_steps 1 wird nicht unterstützt, nutze 4", level="warning")
+        ndjson.log_once(i18n.t("pocket.decode_steps_raised"), level="warning")
         return 4
     return steps
 
@@ -79,7 +79,7 @@ def language_folder(config: Config, language: Optional[str] = None) -> str:
         if folder:
             if size != wanted:
                 ndjson.log_once(
-                    f"Pocket TTS hat für {code!r} kein Modell mit {wanted} Layern, nutze {size} Layer",
+                    i18n.t("pocket.layers_fallback", code=repr(code), wanted=wanted, size=size),
                     level="warning",
                 )
             return str(folder)
@@ -169,7 +169,7 @@ class PocketWorker:
             for _ in self._model.generate_audio_stream(state, "Hallo."):
                 pass
         except Exception as exc:  # noqa: BLE001 — see docstring
-            ndjson.log_once(f"Pocket: Aufwärmen fehlgeschlagen ({exc}) — erste Zeile wird langsamer", level="warning")
+            ndjson.log_once(i18n.t("engine.warmup_failed", name="Pocket", error=exc), level="warning")
 
     def _state(self, ref: "str | InlineReference"):
         if isinstance(ref, InlineReference):
@@ -229,7 +229,7 @@ def download_model(config: Config) -> None:
     target = _model_dir(config)
     mp = progress.ModelProgress()
     mp.stage(f"Pocket {folder}: ")
-    ndjson.log(f"Lade Pocket TTS ({folder}) aus {config.pocket_repo} …")
+    ndjson.log(i18n.t("model.loading", name=f"Pocket TTS ({folder}, {config.pocket_repo})"))
     with mp.patch():
         from huggingface_hub import snapshot_download  # lazy: imported inside the patch
 
@@ -242,7 +242,7 @@ def download_model(config: Config) -> None:
     missing = [p for p in _language_files(config, folder).values() if not p.is_file()]
     if missing:
         raise FileNotFoundError(f"Pocket-Dateien fehlen nach dem Download: {', '.join(map(str, missing))}")
-    ndjson.log(f"Pocket TTS ({folder}) bereit")
+    ndjson.log(i18n.t("model.ready", name=f"Pocket TTS ({folder})"))
 
 
 if __name__ == "__main__":
@@ -254,5 +254,5 @@ if __name__ == "__main__":
         download_model(load_config())
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"pocket model download failed: {exc}", fatal=True)
+        ndjson.error(i18n.t("model.download_failed", name="Pocket TTS", error=exc), fatal=True)
         raise SystemExit(1)

@@ -60,6 +60,20 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   enabled on …"). Those sit in the model resolvers, which run **once per worker** (pool size =
   `max_workers_hint`, VRAM-derived), so a plain `log` printed the same line n times and looked like
   a bug. Deduping happens at the call site, not in `_write` — real repeated events stay repeated.
+- `src/i18n.py` — **Nutzertexte des NDJSON-Stroms in der Clientsprache (2026-11-13).** Der Installer
+  zeigt jede NDJSON-Zeile im Konsolenfenster/Log, Spieler lesen sie also. EINE Tabelle `MESSAGES`
+  (Schlüssel → en/de/fr/ja, ein Test erzwingt alle vier Sprachen mit gleichen Platzhaltern);
+  `t(key, **kw)` → `Text` (str mit `.key`), Rückfall en bei fehlender Übersetzung/kaputtem Platzhalter
+  (wirft nie). `ndjson._write` schreibt den Schlüssel als Feld `"key"` → Konsumenten matchen darauf,
+  nie auf den Text. Sprache: `ui_language` > `language` > en, gesetzt in `load_config()` (jeder Prozess
+  lädt zuerst seine Config — Bootstrap, Server, `python -m`-Downloads, Docker-Entrypoint). Das Plugin
+  reicht die Clientsprache schon als `--language` durch (`LanguageCodeForScd`) → **keine eigene
+  Plugin-/Installer-Änderung nötig**; `ui_language` ist nur für abweichende Wünsche (Standalone).
+  **Bewusst englisch & NICHT in der Tabelle (Entwickler-Log):** `tts request start/done`, orphan
+  protection, `backend selected`, `inference failed`/`rebuilt worker`, `XTTS fp16 enabled`,
+  Pocket-Konfigzeile, audio_compat, voicepack-zip-slip, `asr-check failed`, alle
+  `*verification failed`-Diagnosen (mit pip-Ausgabe). Plugin/Installer parsen keine Meldungstexte
+  (nur `event`, Stand 2026-11-13). Neue Nutzermeldung = neuer Schlüssel in allen 4 Sprachen.
 - `src/progress.py` — per-file download progress. `patched_downloads(emit)` swaps the `tqdm` class
   (on `tqdm`/`tqdm.auto`/`tqdm.std`) for a subclass that turns byte-download bars into throttled
   `ndjson.progress(percent=…)` events; `ModelProgress` wraps it for the bootstrap "model" step
@@ -138,25 +152,4 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   yield paths run through ONE consume loop in `stream()`: `_stream_chunk()` (token streaming) and
   `_one_shot_chunk()` (thin async-iterator adapter over `_infer_chunk`) so the byte/part/first
   bookkeeping and the cancel check exist exactly once.
-- `src/voicepack.py` — first-start voice download. `ensure_voicepack(config, opener=None)` is a no-op
-  when `samples` already holds **audio** (sidecar `.txt` files alone do NOT count — that folder is
-  still unusable) or when `voicepack_auto_download` is false; otherwise it fetches the newest pack
-  and unpacks it into `samples_path`. **`pick_release` filters by TAG PREFIX
-  (`EK-VoicePack-`), never GitHub's `/releases/latest`** — that repo also publishes plugin releases,
-  and the newest release overall is usually one (verified live 2026-08-07: newest = `0.19.3.0`,
-  picked = `EK-VoicePack-1.1.0`). `version_key` compares numerically per segment so `1.10.0` beats
-  `1.9.0`. Drafts/prereleases skipped. The asset is **streamed to a `.part` file next to the samples
-  folder** (>100 MB — not held in memory; a partial file must never look like content, and it is
-  removed in a `finally`), progress every ~5%. `_safe_members` is a **zip-slip guard**: absolute
-  paths, `..` and anything resolving outside the target are skipped, not trusted. **Never raises** —
-  no voices is recoverable by dropping in a wav, a wrapper that refuses to start is not.
-  ⚠ **NUR aus `docker/entrypoint.sh` aufgerufen — der native Bootstrap holt seit 2026-09-10 KEINE
-  Stimmen mehr** (User-Entscheidung: „Docker sollte voicepack selber laden, standalone nicht“). Die
-  Stimmen gehören dem Echokraut-Plugin, das sie selbst installiert, und eine native Installation wird
-  immer von diesem Plugin gefahren — der Wrapper wäre dort ein zweiter Schreiber im selben Ordner.
-  Im Container gibt es kein Plugin und ein leeres Volume macht jedes `/tts` zu einem 404, deshalb
-  bleibt der Weg dort. Ein Test in `test_bootstrap_repair.py` prüft die abgesetzten BEFEHLE, nicht die
-  Existenz des Moduls — das Modul bleibt ja, also würde nur der Aufruf einen Rückfall verraten.
-  Entry point `python -m src.voicepack`. **Live-verified
-  2026-08-07:** 523 files (260 wav + 262 txt sidecars + 1 csv, flat, no top-level folder) in ~5 s,
-  `SampleService` then lists 260 voices; rerun skips; no `.part` left behind.
+- `src/voicepack.py` — Voice-Pack-Download, nur vom Docker-Entrypoint genutzt → Doku in `docker/CLAUDE.md`.

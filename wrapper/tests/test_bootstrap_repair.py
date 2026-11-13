@@ -165,7 +165,7 @@ def test_venv_problem_reports_instead_of_raising(bootstrap, monkeypatch, tmp_pat
 
 def test_missing_venv_is_a_problem_even_with_the_marker(bootstrap, monkeypatch, tmp_path):
     monkeypatch.setattr(bootstrap, "_venv_python", lambda *_a: tmp_path / "gone" / "python.exe")
-    assert bootstrap._foundation_problem("classic", Config(), "2.7.0") == "venv fehlt"
+    assert bootstrap._foundation_problem("classic", Config(), "2.7.0") == "venv missing"
 
 
 # --------------------------------------------------------------------------

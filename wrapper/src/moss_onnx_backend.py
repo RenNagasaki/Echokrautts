@@ -36,7 +36,7 @@ from typing import Iterator
 
 import numpy as np
 
-from . import hfcache, ndjson
+from . import hfcache, i18n, ndjson
 from .config import Config
 from .inline_ref import ConditioningCache, InlineReference
 from .moss_audio import ContractResampler
@@ -145,7 +145,7 @@ class MossOnnxWorker(MossWorkerBase):
             thread_count=threads,
             output_dir=str(Path(config.models_path) / "moss-scratch"),
         )
-        ndjson.log_once(f"MOSS-TTS-Nano (ONNX) geladen, {threads} Threads")
+        ndjson.log_once(i18n.t("engine.loaded_threads", name="MOSS-TTS-Nano (ONNX)", threads=threads))
 
     # ---------------------------------------------------------------- protocol
 
@@ -305,8 +305,8 @@ if __name__ == "__main__":
 
     try:
         path = download_model(load_config())
-        ndjson.log(f"MOSS-ONNX-Modell bereit ({path})")
+        ndjson.log(i18n.t("model.ready", name=f"MOSS-ONNX ({path})"))
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"moss onnx model download failed: {exc}", fatal=True)
+        ndjson.error(i18n.t("model.download_failed", name="MOSS-ONNX", error=exc), fatal=True)
         raise SystemExit(1)

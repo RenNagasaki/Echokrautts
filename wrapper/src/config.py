@@ -156,6 +156,10 @@ class Config:
     # Active language at startup; selects which model the worker pool loads.
     # The per-request ``language`` field must match this (or be omitted).
     language: str = "de"
+    # Language of the user-facing NDJSON log/progress/error texts (src/i18n.py:
+    # en/de/fr/ja). Empty = follow ``language`` (the plugin passes the game
+    # client language there); anything unsupported falls back to English.
+    ui_language: str = ""
     # Per-language model definitions. ``en`` is the official multilingual base
     # (auto-downloaded, no ckpt/vocab needed); de/fr/ja are community finetunes
     # (CC-BY-NC) resolved from HuggingFace at install time. Verify repo/file
@@ -483,4 +487,10 @@ def load_config(
         if val is not None:
             setattr(cfg, name, _coerce(name, val, getattr(cfg, name)))
 
+    # Every process (bootstrap, server, the `python -m` download entries, the
+    # Docker entrypoint's calls) starts by loading its config, so this is the
+    # one place that picks the language of the user-facing NDJSON texts.
+    from . import i18n
+
+    i18n.use_config(cfg)
     return cfg

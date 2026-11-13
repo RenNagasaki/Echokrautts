@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from . import ndjson
+from . import i18n, ndjson
 from .config import Config
 
 GITHUB_API = "https://api.github.com"
@@ -144,7 +144,7 @@ def _download_to(url: str, destination: Path, total: int, opener: Optional[Calla
                 percent = int(done * 100 / total)
                 if percent >= last_percent + 5:
                     last_percent = percent
-                    ndjson.progress(0, 1, "voicepack", "Lade Voice-Pack …", percent=percent)
+                    ndjson.progress(0, 1, "voicepack", i18n.t("voicepack.downloading"), percent=percent)
 
 
 def extract_zip(source, target: Path) -> int:
@@ -169,7 +169,7 @@ def download_voicepack(config: Config, opener: Optional[Callable] = None) -> int
     """Download and unpack the newest voice pack. Raises on any failure."""
     prefix = config.voicepack_tag_prefix
     api = f"{GITHUB_API}/repos/{config.voicepack_repo}/releases?per_page=100"
-    ndjson.progress(0, 1, "voicepack", "Suche aktuelles Voice-Pack …")
+    ndjson.progress(0, 1, "voicepack", i18n.t("voicepack.searching"))
     try:
         releases = json.loads(_http_get(api, opener))
     except Exception as exc:  # noqa: BLE001 — network/JSON/rate limit all land here
@@ -186,7 +186,8 @@ def download_voicepack(config: Config, opener: Optional[Callable] = None) -> int
 
     size = int(asset.get("size") or 0)
     ndjson.progress(
-        0, 1, "voicepack", f"Lade {release['tag_name']} ({size / 1_048_576:.0f} MB) …"
+        0, 1, "voicepack",
+        i18n.t("voicepack.downloading_tag", tag=release["tag_name"], mb=f"{size / 1_048_576:.0f}"),
     )
     # Downloaded next to the samples folder, not into it: a partial file must
     # never be mistaken for content, and the temp file is removed either way.
@@ -205,7 +206,7 @@ def download_voicepack(config: Config, opener: Optional[Callable] = None) -> int
         archive_path.unlink(missing_ok=True)
 
     ndjson.log(
-        f"voice pack {release['tag_name']} installed: {count} files in {config.samples_path}"
+        i18n.t("voicepack.installed", tag=release["tag_name"], count=count, path=config.samples_path)
     )
     return count
 
@@ -226,8 +227,7 @@ def ensure_voicepack(config: Config, opener: Optional[Callable] = None) -> bool:
         return True
     except VoicePackError as exc:
         ndjson.log(
-            f"voice pack not installed ({exc}); put your own samples in "
-            f"{config.samples_path} — synthesis needs at least one",
+            i18n.t("voicepack.not_installed", error=exc, path=config.samples_path),
             level="warning",
         )
         return False

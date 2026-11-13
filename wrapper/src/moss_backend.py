@@ -35,7 +35,7 @@ from typing import Iterator
 
 import numpy as np
 
-from . import hfcache, ndjson, progress, selftest
+from . import hfcache, i18n, ndjson, progress, selftest
 from .moss_audio import ContractResampler
 from .moss_common import DEFAULT_SAMPLE_RATE, MossWorkerBase
 from .config import Config, load_config
@@ -81,7 +81,7 @@ def _resolve_model_dirs(config: Config) -> tuple[str, str]:
     """
     custom = config.custom_model_path
     if (custom / "config.json").is_file() and (custom / "audio_tokenizer").is_dir():
-        ndjson.log_once(f"Nutze eigenes MOSS-Modell: {custom}")
+        ndjson.log_once(i18n.t("model.custom", engine="MOSS", name=custom))
         return str(custom), str(custom / "audio_tokenizer")
     checkpoint, tokenizer = _model_dirs(config)
     # Say plainly that the weights are missing. Without this, transformers gets
@@ -160,7 +160,7 @@ class MossWorker(MossWorkerBase):
             output_dir=str(self._scratch),
         )
         self._service.preload(load_model=True)
-        ndjson.log_once(f"MOSS-TTS-Nano geladen auf {resolved}")
+        ndjson.log_once(i18n.t("engine.loaded_on", name="MOSS-TTS-Nano", device=resolved))
 
     # ------------------------------------------------------------------ audio
 
@@ -186,7 +186,7 @@ class MossWorker(MossWorkerBase):
             if path:
                 Path(str(path)).unlink(missing_ok=True)
         except OSError as exc:  # noqa: BLE001 — leftover file, not a failure
-            ndjson.log_once(f"MOSS: Zwischendatei nicht entfernt ({exc})", level="warning")
+            ndjson.log_once(i18n.t("moss.scratch_not_removed", error=exc), level="warning")
 
     def _events(self, ref_file: str, gen_text: str):
         """The runtime's streaming generator, with our arguments applied."""
@@ -246,7 +246,7 @@ def download_model(config: Config) -> None:
     checkpoint_dir, tokenizer_dir = _model_dirs(config)
     mp = progress.ModelProgress()
     mp.stage("MOSS-TTS-Nano: ")
-    ndjson.log("Lade MOSS-TTS-Nano-Modell …")
+    ndjson.log(i18n.t("model.loading", name="MOSS-TTS-Nano"))
     with mp.patch():
         from huggingface_hub import snapshot_download  # lazy: imported inside the patch
 
@@ -259,7 +259,7 @@ def download_model(config: Config) -> None:
                 local_dir=str(target),
                 endpoint=config.hf_endpoint or None,
             )
-    ndjson.log("MOSS-TTS-Nano-Modell bereit")
+    ndjson.log(i18n.t("model.ready", name="MOSS-TTS-Nano"))
 
 
 if __name__ == "__main__":
@@ -272,5 +272,5 @@ if __name__ == "__main__":
         download_model(load_config())
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
-        ndjson.error(f"moss model download failed: {exc}", fatal=True)
+        ndjson.error(i18n.t("model.download_failed", name="MOSS-TTS-Nano", error=exc), fatal=True)
         raise SystemExit(1)

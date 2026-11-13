@@ -88,10 +88,9 @@ def unsupported_device_reason(spec: EngineSpec, backend: str) -> str | None:
     """Why ``spec`` cannot run on detection ``backend`` — None when it can."""
     if not spec.gpu_backends or backend in spec.gpu_backends:
         return None
-    return (
-        f"{spec.name} braucht eine NVIDIA-Grafikkarte (AMD mit ROCm experimentell); "
-        f"erkannt wurde '{backend}'. Wähle XTTS, F5 oder MOSS."
-    )
+    from . import i18n
+
+    return i18n.t("boot.unsupported_device", name=spec.name, backend=backend)
 
 
 def spec_for(backend: str) -> EngineSpec:
