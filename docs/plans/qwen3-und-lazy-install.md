@@ -190,7 +190,7 @@ nicht geht. Whisper (~1,6 GB) lädt erst beim ersten Bedarf, nicht bei der Insta
 |---|---|---|
 | `qwen_models` | `{"qwen-0.6b": "Qwen/Qwen3-TTS-12Hz-0.6B-Base", "qwen-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"}` | Engine-ID → HF-Repo |
 | `qwen_non_streaming_mode` | `true` | Volltext vorab (User-Default) |
-| `qwen_xvec_only` | `false` | Option: nur Sprecher-Embedding, kein ICL |
+| ~~`qwen_xvec_only`~~ | — | **Entfernt 2026-11-15** (User: klingt nur schlechter); xvec bleibt allein der Rückfall ohne `ref_text` |
 | `qwen_temperature` | Bibliotheks-Default (in Phase 3 auslesen) | Option 0,7 |
 | `qwen_chunk_size` | `12` | wie im Benchmark |
 | `qwen_install` | `{"packages": ["faster-qwen3-tts==0.5.4"], "transformers": "transformers==5.15.1"}` | Pins als Daten |

@@ -348,10 +348,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "ja": "MOSS: 一時ファイルを削除できませんでした（{error}）",
     },
     "qwen.no_ref_text": {
-        "en": "Qwen: reference without transcript — using only the speaker embedding (xvec_only, sounds less like the reference)",
-        "de": "Qwen: Referenz ohne Transkript — nutze nur das Sprecher-Embedding (xvec_only, klingt weniger nach der Referenz)",
-        "fr": "Qwen : référence sans transcription — seul l'embedding du locuteur est utilisé (xvec_only, ressemble moins à la référence)",
-        "ja": "Qwen: 文字起こしのないリファレンス — 話者埋め込みのみを使用します（xvec_only、リファレンスに似にくくなります）",
+        "en": "Qwen: reference without transcript — using only the speaker embedding (sounds less like the reference)",
+        "de": "Qwen: Referenz ohne Transkript — nutze nur das Sprecher-Embedding (klingt weniger nach der Referenz)",
+        "fr": "Qwen : référence sans transcription — seul l'embedding du locuteur est utilisé (ressemble moins à la référence)",
+        "ja": "Qwen: 文字起こしのないリファレンス — 話者埋め込みのみを使用します（リファレンスに似にくくなります）",
     },
     "pocket.decode_steps_raised": {
         "en": "Pocket 6 layers: decode_steps 1 is not supported, using 4",

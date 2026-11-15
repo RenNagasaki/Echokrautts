@@ -50,6 +50,9 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
   ohne) und als `voice_clone_prompt=` übergeben — bitgleich zum Pfad-Weg der Bibliothek, Kodieren
   0,03 s; LRU-Cache je Worker (Datei: Pfad+mtime+Text+xvec, Inline: voice_id). Kein `ref_text` →
   xvec-Rückfall + `log_once`. `transcribe()` = Whisper (`asr.py`) für den Sidecar-Fallback.
+  **Option `qwen_xvec_only` entfernt (2026-11-15, User):** klang nur weniger nach der Stimme; xvec ist
+  jetzt AUSSCHLIESSLICH der Rückfall ohne Transkript. Optionen bleiben `qwen_non_streaming_mode`,
+  `qwen_temperature`, `qwen_chunk_size`.
   Gewichte per `snapshot_download(local_dir=models/qwen/<repo>)`. `EngineSpec.gpu_backends`
   (`cuda`/`rocm`/`rocm_win`): Bootstrap lehnt andere Geräte VOR dem Download ab
   (`engines.unsupported_device_reason`), die Engine baut auf fragilen Geräten NICHT auf die CPU um,
@@ -58,6 +61,11 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
   `tools/windows-test.sh qwen-0.6b qwen-1.7b`, 2026-11-13):** Start bis `ready` ~11 s, warm erster Ton
   0,30 s, rtf 0,25–0,30 (0.6B) / 0,27–0,29 (1.7B); `.venv-qwen` 6,2 GB, Gewichte 2,3 + 4,5 GB.
   VRAM 4,2 GB (1.7B ~4,9), **GPU-Auslastung 93 %** (XTTS 26 %) — Spieltest offen. AMD erlaubt, ungetestet.
+  **SoX-Rauschen** (`_quiet_sox()`, Kontextmanager um den MODELL-LADEVORGANG `model_factory(source)`, 2026-11-15 —
+  NICHT nur um den Import: `qwen_tts` und damit `sox` lädt `faster_qwen3_tts` erst in `from_pretrained`):
+  pysox ruft `os.popen('sox -h')` (Windows-cmd schreibt „Der Befehl "sox" ist …" direkt auf stderr) und
+  setzt in `sox/log.py` selbst `setLevel(WARNING)` — ein vorher gesetztes Level wirkt also NICHT. Daher
+  `popen` mit `2>os.devnull` nur während des Imports + `logging.Filter` (<ERROR) auf `sox`.
 - `src/pocket_backend.py` — **Pocket TTS (Kyutai, CPU), Engine `pocket`** (2026-11-13). Klassische
   venv-Gruppe (braucht kein transformers; hub/tokenizers/numpy passen), `per_language` wie F5
   (`pocket_languages`: de/fr/it/es/pt → `*_24l`, en → `english`; **kein ja** → `ValueError` vor dem

@@ -305,10 +305,6 @@ class Config:
     # TEXT side: the audio still streams (measured: first audio 0.28 s, 13 parts
     # per long sentence).
     qwen_non_streaming_mode: bool = True
-    # Speaker embedding only, no in-context reference (needs no ref_text, sounds
-    # less like the reference). Also the automatic fallback when a request has
-    # no transcript at all.
-    qwen_xvec_only: bool = False
     # Library default 0.9; the user's offered alternative is 0.7 (calmer).
     qwen_temperature: float = 0.9
     # Codec frames per streamed part (12 = the measured setup).
@@ -444,7 +440,6 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         "moss_stream",
         "trust_forwarded_for",
         "qwen_non_streaming_mode",
-        "qwen_xvec_only",
     ):
         low = raw.lower()
         if low in _BOOL_TRUE:

@@ -20,7 +20,9 @@ path route (spike 2026-11-13), and it serves inline references the same way.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 from pathlib import Path
 from typing import Iterator, Optional
 
@@ -80,11 +82,42 @@ def language_name(code: Optional[str], default: str) -> str:
     return QWEN_LANGUAGE_NAMES.get((code or default or "").lower(), "Auto")
 
 
-def _quiet_sox() -> None:
-    """The ``sox`` package (pulled in by qwen-tts-hf) logs "SoX could not be
-    found!" on import. We never call SoX — audio is read with soundfile — so the
-    line is noise, and noise in a user's log costs support time."""
-    logging.getLogger("sox").setLevel(logging.ERROR)
+class _DropBelowError(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.ERROR
+
+
+@contextlib.contextmanager
+def _quiet_sox() -> Iterator[None]:
+    """The ``sox`` package (pulled in by qwen-tts-hf) probes for the SoX binary
+    when it is imported with ``os.popen('sox -h')`` and logs "SoX could not be found!".
+    We never call SoX — audio is read with soundfile — so both are noise, and
+    noise in a user's log costs support time.
+
+    Two holes, two plugs, both only while the model loads (sox is imported
+    lazily inside ``from_pretrained``, not by ``import faster_qwen3_tts``):
+    - the shell's own "command not found" (on Windows the German
+      "Der Befehl \"sox\" ist entweder falsch geschrieben …") goes straight to
+      stderr, past any logger → ``os.popen`` gets ``2>`` the null device;
+    - ``sox/log.py`` calls ``setLevel(WARNING)`` on import, overriding any
+      level set beforehand → a filter instead, which a level change keeps.
+    """
+    sox_log = logging.getLogger("sox")
+    filt = _DropBelowError()
+    sox_log.addFilter(filt)
+    real_popen = os.popen
+
+    def popen(cmd, *args, **kwargs):
+        if isinstance(cmd, str) and cmd.strip().startswith("sox"):
+            cmd = f"{cmd} 2>{os.devnull}"
+        return real_popen(cmd, *args, **kwargs)
+
+    os.popen = popen
+    try:
+        yield
+    finally:
+        os.popen = real_popen
+        sox_log.removeFilter(filt)  # one worker per GPU: do not pile up filters
 
 
 class QwenWorker:
@@ -102,7 +135,6 @@ class QwenWorker:
         self.sample_rate = DEFAULT_SAMPLE_RATE
         self._lang = config.language
         self._non_streaming_mode = bool(config.qwen_non_streaming_mode)
-        self._xvec_only = bool(config.qwen_xvec_only)
         self._temperature = float(config.qwen_temperature)
         self._chunk_size = int(config.qwen_chunk_size)
         # One cache for file samples AND inline references. Sized for a voice
@@ -113,13 +145,15 @@ class QwenWorker:
         )
         if model_factory is None:
             hfcache.use_models_dir(config)  # before transformers is imported
-            _quiet_sox()
             from faster_qwen3_tts import FasterQwen3TTS  # lazy: torch/transformers 5
 
             model_factory = FasterQwen3TTS.from_pretrained
         local = _model_dir(config)
         source = str(local) if (local / "config.json").is_file() else _repo(config)
-        self._model = model_factory(source)
+        # NOT just the import: qwen_tts imports `sox` lazily inside from_pretrained
+        # (seen live 2026-11-15 — wrapping only the import missed it).
+        with _quiet_sox():
+            self._model = model_factory(source)
         # Capture the CUDA graphs now, so the first game line does not pay for it.
         self._model.warmup(prefill_len=100)
         sr = getattr(self._model, "sample_rate", None)
@@ -186,10 +220,12 @@ class QwenWorker:
             ref_text = ref_file.text
         ndjson.warn_ignored_speed("Qwen", speed)
         ref_text = (ref_text or "").strip()
-        xvec = self._xvec_only or not ref_text
-        if xvec and not self._xvec_only:
+        xvec = not ref_text
+        if xvec:
             # ICL cannot work without the transcript. Speaker embedding only
             # sounds less like the reference, but it is audible, not a 500.
+            # (No longer a user option: removed 2026-11-15, it only ever
+            # sounded worse — this fallback is its one remaining use.)
             ndjson.log_once(
                 i18n.t("qwen.no_ref_text"),
                 level="warning",

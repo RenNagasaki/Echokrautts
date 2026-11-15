@@ -28,6 +28,10 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   — NIE `F5TTSWorker.transcribe` (geht über die Temp-WAV). In der Engine injizierbar (`asr=`), im
   Server per `asyncio.Lock` serialisiert (Pipeline ist global, nicht threadsicher; asyncio statt
   Thread-Lock, damit Wartende keine Executor-Threads der TTS-Worker blockieren), 503 ab `max_queue`.
+  **`_quiet_libraries()`** (2026-11-14): transformers + huggingface_hub nur während des Whisper-Laufs auf
+  „nur Fehler“ (`chunk_length_s is very experimental`, Logits-Processor, `clean_up_tokenization_spaces`,
+  `torch_dtype`, HF_TOKEN-Hinweis), danach altes Level zurück. Qwen ruft Whisper je Stimme OHNE `.txt`
+  EINMAL (Sidecar wird geschrieben); die erste solche Zeile zahlt das Laden von Whisper (live ~10 s).
 - `src/server.py` — `create_app(config, engine=None)`: lifespan builds+starts engine, emits `ready`,
   parent-PID watchdog. Endpoints: `/tts` (StreamingResponse), `/samples`, `/languages`, `/cancel/{id}`,
   `/jobs/{id}`, `/health`, `/asr-check`, `/shutdown`, `/` (web UI). Optional Bearer `api_key`.

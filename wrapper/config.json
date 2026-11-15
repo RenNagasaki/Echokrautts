@@ -76,7 +76,6 @@
     "qwen-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
   },
   "qwen_non_streaming_mode": true,
-  "qwen_xvec_only": false,
   "qwen_temperature": 0.9,
   "qwen_chunk_size": 12,
   "qwen_install": {

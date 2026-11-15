@@ -25,7 +25,9 @@ so this module does not lock.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+import contextlib
+import importlib
+from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
 
@@ -35,6 +37,31 @@ PcmTranscriber = Callable[[np.ndarray, int, Optional[str]], str]
 WHISPER_MODEL = "openai/whisper-large-v3-turbo"  # same as F5-TTS
 
 _own_pipeline: Any = None
+
+# Libraries whose warnings Whisper triggers on every build/call and that mean
+# nothing to a user: transformers (`torch_dtype` deprecated, "chunk_length_s is
+# very experimental", logits processors, clean_up_tokenization_spaces) and
+# huggingface_hub (unauthenticated HF Hub requests). Errors still get through.
+_NOISY_LOGGING = ("transformers.utils.logging", "huggingface_hub.utils.logging")
+
+
+@contextlib.contextmanager
+def _quiet_libraries() -> Iterator[None]:
+    """Errors only from transformers/huggingface_hub while Whisper runs; the
+    previous verbosity comes back afterwards, so the TTS engine keeps its own."""
+    saved = []
+    for name in _NOISY_LOGGING:
+        try:
+            module = importlib.import_module(name)
+        except ImportError:
+            continue
+        saved.append((module, module.get_verbosity()))
+        module.set_verbosity_error()
+    try:
+        yield
+    finally:
+        for module, verbosity in saved:
+            module.set_verbosity(verbosity)
 
 
 def _f5_transcribe() -> Optional[Callable]:
@@ -81,5 +108,6 @@ def whisper_transcribe(audio: np.ndarray, sample_rate: int, language: Optional[s
     """Transcribe in-memory audio with Whisper (F5's pipeline when present)."""
     payload = {"raw": np.asarray(audio, dtype=np.float32), "sampling_rate": int(sample_rate)}
     f5 = _f5_transcribe()
-    text = f5(payload, language=language) if f5 is not None else _own_transcribe(payload, language)
+    with _quiet_libraries():
+        text = f5(payload, language=language) if f5 is not None else _own_transcribe(payload, language)
     return (text or "").strip()

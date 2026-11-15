@@ -462,9 +462,10 @@ XTTS), which matters next to a game. `qwen-1.7b` sounds better still and needs ~
 ### Qwen3-TTS specifics
 
 - **Options** (config / `F5W_*` / `--kebab`): `qwen_non_streaming_mode` (default `true`: the whole
-  text is fed up front — audio still streams), `qwen_xvec_only` (default `false`: speaker embedding
-  only, no transcript needed, less similar), `qwen_temperature` (default `0.9`; `0.7` is calmer),
+  text is fed up front — audio still streams), `qwen_temperature` (default `0.9`; `0.7` is calmer),
   `qwen_chunk_size` (codec frames per streamed part, default `12`).
+- A voice without a transcript (no `.txt` sidecar, none in the request, ASR off) falls back to the
+  speaker embedding alone for that request: audible, but less like the reference.
 - The voice prompt is encoded once per voice and cached (LRU, RAM only); the first request for a
   voice is therefore not slower than the rest. Inline references (`ref_audio` + `ref_text`) work.
 - No CPU path: on a machine without a supported GPU the bootstrap refuses before downloading, and a

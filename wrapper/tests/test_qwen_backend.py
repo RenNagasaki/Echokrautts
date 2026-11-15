@@ -8,6 +8,9 @@ path) and the install shape (own venv group, own transformers pin, GPU gate).
 from __future__ import annotations
 
 import importlib.util
+import io
+import logging
+import os
 import sys
 from pathlib import Path
 
@@ -165,20 +168,21 @@ def test_icl_appends_trailing_silence_xvec_does_not(sample):
     assert icl["len"] == 2400 + int(ICL_TRAILING_SILENCE_S * 24000)
     assert icl["text"] == "Hallo Welt." and icl["xvec"] is False
 
-    xworker, xmodel = _worker(Config(tts_backend="qwen-0.6b", qwen_xvec_only=True))
-    list(xworker.infer_stream(str(sample), "Hallo Welt.", "Satz.", 1.0, "de"))
+    xworker, xmodel = _worker()
+    list(xworker.infer_stream(str(sample), "", "Satz.", 1.0, "de"))  # no transcript → xvec
     assert xmodel.model.encodes[0] == {"len": 2400, "sr": 24000, "text": "", "xvec": True}
 
 
 def test_without_transcript_it_falls_back_to_xvec_and_says_so(sample, monkeypatch):
     logged = []
     monkeypatch.setattr(ndjson, "log", lambda msg, level="info": logged.append((level, msg)))
+    monkeypatch.setattr(ndjson, "_seen_once", set())  # log_once: other tests hit this path too
     worker, model = _worker()
     parts = list(worker.infer_stream(str(sample), "  ", "Satz.", 1.0, "de"))
     assert parts, "audible, not a 500"
     assert model.model.encodes[0]["xvec"] is True
     assert model.calls[0]["ref_text"] == ""
-    assert any(level == "warning" and "xvec_only" in msg for level, msg in logged)
+    assert any(level == "warning" and getattr(msg, "key", None) == "qwen.no_ref_text" for level, msg in logged)
 
 
 def test_config_reaches_the_generator(sample):
@@ -196,10 +200,11 @@ def test_config_reaches_the_generator(sample):
 
 
 def test_user_defaults():
-    """Decided 2026-11-12: whole text up front, ICL, library temperature."""
+    """Decided 2026-11-12: whole text up front, ICL, library temperature.
+    The xvec_only option was removed 2026-11-15 (it only sounded worse)."""
     config = Config()
+    assert not hasattr(config, "qwen_xvec_only")
     assert config.qwen_non_streaming_mode is True
-    assert config.qwen_xvec_only is False
     assert config.qwen_temperature == 0.9
 
 
@@ -287,10 +292,9 @@ def test_device_requirement(backend, ok):
 
 def test_qwen_options_coerce_from_env():
     config = load_config(argv=[], env={
-        "F5W_QWEN_XVEC_ONLY": "true", "F5W_QWEN_NON_STREAMING_MODE": "false",
+        "F5W_QWEN_NON_STREAMING_MODE": "false",
         "F5W_QWEN_TEMPERATURE": "0.7", "F5W_QWEN_CHUNK_SIZE": "8",
     })
-    assert config.qwen_xvec_only is True
     assert config.qwen_non_streaming_mode is False
     assert config.qwen_temperature == 0.7
     assert config.qwen_chunk_size == 8
@@ -371,3 +375,71 @@ def test_the_qwen_server_runs_from_the_qwen_venv(bootstrap, monkeypatch):
     monkeypatch.setattr(bootstrap, "_server_env", lambda config: {})
     bootstrap.step_serve(Config(tts_backend="qwen-0.6b"))
     assert ".venv-qwen" in seen[0][0]
+
+
+# --- SoX import noise ---------------------------------------------------------
+# sox/__init__.py (pysox 1.5) does, on import: log.py sets the "sox" logger to
+# WARNING, then os.popen('sox -h') and, with no output, logger.warning(...).
+
+def _fake_sox_import():
+    log = logging.getLogger("sox")
+    log.setLevel(logging.WARNING)  # what sox/log.py does — overrides any level
+    handle = os.popen("sox -h")
+    lines = handle.readlines()
+    handle.close()
+    if not lines:
+        log.warning("SoX could not be found!")
+    return lines
+
+
+def test_quiet_sox_drops_the_warning_although_sox_resets_the_level(caplog):
+    from src import qwen_backend
+
+    with caplog.at_level(logging.DEBUG):
+        with qwen_backend._quiet_sox():
+            _fake_sox_import()
+    assert "SoX could not be found" not in caplog.text
+
+
+def test_quiet_sox_keeps_sox_errors(caplog):
+    from src import qwen_backend
+
+    with caplog.at_level(logging.DEBUG):
+        with qwen_backend._quiet_sox():
+            logging.getLogger("sox").error("real sox failure")
+    assert "real sox failure" in caplog.text
+
+
+def test_quiet_sox_sends_the_shell_error_to_the_null_device(monkeypatch):
+    from src import qwen_backend
+
+    seen = []
+    monkeypatch.setattr(os, "popen", lambda cmd, *a, **k: seen.append(cmd) or io.StringIO(""))
+    with qwen_backend._quiet_sox():
+        os.popen("sox -h")
+        os.popen("dir")
+    assert seen == [f"sox -h 2>{os.devnull}", "dir"]
+
+
+def test_quiet_sox_restores_popen_even_on_error():
+    from src import qwen_backend
+
+    real = os.popen
+    with pytest.raises(ImportError):
+        with qwen_backend._quiet_sox():
+            raise ImportError("boom")
+    assert os.popen is real
+
+
+def test_model_loading_runs_inside_quiet_sox():
+    """qwen_tts imports sox lazily inside from_pretrained, not at import time
+    (live 2026-11-15) — so the model load itself must run under _quiet_sox."""
+    real, seen = os.popen, []
+
+    def factory(source):
+        seen.append(os.popen is not real)  # os.popen is patched only inside _quiet_sox
+        return _FakeModel(source)
+
+    QwenWorker(Config(tts_backend="qwen-0.6b"), "cuda", model_factory=factory)
+    assert seen == [True]
+    assert os.popen is real

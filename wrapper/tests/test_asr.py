@@ -67,3 +67,39 @@ def test_missing_f5_is_detected_as_none(monkeypatch):
     # sys.modules[name] = None makes `import` raise ImportError, like an absent package.
     monkeypatch.setitem(sys.modules, "f5_tts", None)
     assert asr._f5_transcribe() is None
+
+
+def _fake_logging_module():
+    state = {"v": 30}  # WARNING
+    return types.SimpleNamespace(
+        get_verbosity=lambda: state["v"],
+        set_verbosity=lambda v: state.__setitem__("v", v),
+        set_verbosity_error=lambda: state.__setitem__("v", 40),
+        state=state,
+    )
+
+
+def test_library_warnings_are_errors_only_while_whisper_runs(monkeypatch):
+    """transformers/huggingface_hub chatter on every call ("chunk_length_s is very
+    experimental", HF_TOKEN …) — noise in a user's log. Their level comes back after."""
+    fake = _fake_logging_module()
+    monkeypatch.setitem(sys.modules, "fake_noisy_logging", fake)
+    monkeypatch.setattr(asr, "_NOISY_LOGGING", ("fake_noisy_logging", "not_installed_logging"))
+    during = []
+    monkeypatch.setattr(asr, "_f5_transcribe", lambda: None)
+    monkeypatch.setattr(asr, "_build_pipeline", lambda: lambda p, **k: during.append(fake.state["v"]) or {"text": "x"})
+
+    assert asr.whisper_transcribe(np.zeros(8), 16000) == "x"
+    assert during == [40], "errors only while Whisper runs"
+    assert fake.state["v"] == 30, "previous verbosity restored"
+
+
+def test_library_verbosity_restored_when_whisper_fails(monkeypatch):
+    fake = _fake_logging_module()
+    monkeypatch.setitem(sys.modules, "fake_noisy_logging", fake)
+    monkeypatch.setattr(asr, "_NOISY_LOGGING", ("fake_noisy_logging",))
+    monkeypatch.setattr(asr, "_f5_transcribe", lambda: lambda p, language: 1 / 0)
+
+    with pytest.raises(ZeroDivisionError):
+        asr.whisper_transcribe(np.zeros(8), 16000)
+    assert fake.state["v"] == 30
