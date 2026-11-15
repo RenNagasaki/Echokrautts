@@ -316,6 +316,7 @@ no CDN, works offline and inside the container.
 | `POST /cancel/{id}`  | Cancel a running job.                                              |
 | `GET /jobs/{id}`     | Live progress (`sentences_done`/`sentences_total`/`percent`).      |
 | `POST /asr-check`    | `{"audio": <base64 PCM s16le 24 kHz mono>, "language"?}` → `{"text", "seconds"}`. Whisper on the request buffer, nothing stored. At most 30 s, one at a time (503 beyond `max_queue` waiting). |
+| `POST /speaker-embedding` | `{"audio": <base64 PCM s16le 24 kHz mono>}` → `{"embedding": [...], "encoder", "dim", "seconds"}`. L2-normalised speaker vector from the active engine's own encoder (Qwen x-vector, XTTS speaker encoder), nothing stored. 1–30 s, one at a time; `501` for engines without an encoder (F5, MOSS, Pocket). Vectors of different `encoder` names are not comparable. `/health` reports `speaker_embedding` + `speaker_encoder`. |
 | `GET /health`        | Backend/device/worker/queue status, `rate_limit` usage, `inline_reference` (inline `ref_audio` supported) and `asr_check`. |
 | `POST /shutdown`     | Graceful shutdown.                                                 |
 

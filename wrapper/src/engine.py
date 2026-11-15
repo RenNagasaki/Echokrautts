@@ -431,6 +431,45 @@ class Engine:
         )
 
     @property
+    def speaker_encoder(self) -> Optional[str]:
+        """Name of the speaker-vector space, or None when unsupported.
+
+        Like inline references all-or-nothing over the pool, and the workers
+        must agree on the name — vectors from different encoders are not
+        comparable, and any worker may serve a request."""
+        if not self._workers:
+            return None
+        names = set()
+        for w in self._workers:
+            if not callable(getattr(w, "speaker_embedding", None)):
+                return None
+            names.add(getattr(w, "speaker_encoder", None))
+        if len(names) != 1:
+            return None
+        name = names.pop()
+        return name or None
+
+    async def speaker_embedding(self, audio: np.ndarray, sample_rate: int) -> np.ndarray:
+        """L2-normalised speaker vector of ``audio`` (``POST /speaker-embedding``).
+
+        Borrows a free worker like a TTS request (the encoder lives in the
+        model, and a model must not run two things at once), so it queues
+        behind generations instead of racing them. Nothing is stored."""
+        assert self._loop is not None
+        if self._fatal is not None:
+            raise EngineFailed(f"engine failed, restarting: {self._fatal}")
+        worker = await self._free.get()
+        try:
+            vec = await self._loop.run_in_executor(None, worker.speaker_embedding, audio, sample_rate)
+        finally:
+            self._free.put_nowait(worker)
+        vec = np.asarray(vec, dtype=np.float32).reshape(-1)
+        norm = float(np.linalg.norm(vec))
+        if not np.isfinite(norm) or norm == 0.0:
+            raise InferenceError("speaker encoder returned an empty vector")
+        return vec / norm
+
+    @property
     def sample_rate(self) -> int:
         return self._workers[0].sample_rate if self._workers else DEFAULT_SAMPLE_RATE
 
@@ -529,6 +568,9 @@ class Engine:
             # audio to a server that says it keeps it in memory.
             "inline_reference": self.supports_inline_reference,
             "asr_check": True,
+            # Plan game-voice-reference §11.3: voice-actor change detection.
+            "speaker_embedding": self.speaker_encoder is not None,
+            "speaker_encoder": self.speaker_encoder,
         }
 
     # ----------------------------------------------------------------- ASR

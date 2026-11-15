@@ -103,6 +103,14 @@ def config(tmp_path: Path, samples_dir: Path) -> Config:
     )
 
 
+def _with_speaker(worker, speaker):
+    """``speaker`` = (encoder name, fn(audio, sr) -> vector): gives the fake a
+    speaker encoder. Without it the fake has none, like F5/MOSS/Pocket."""
+    if speaker is not None:
+        worker.speaker_encoder, worker.speaker_embedding = speaker
+    return worker
+
+
 def make_engine(
     config: Config,
     *,
@@ -113,6 +121,7 @@ def make_engine(
     asr=None,
     fail_message: str = "simulated CUDA OOM",
     on_fatal=None,
+    speaker=None,
 ) -> Engine:
     jobs = JobRegistry()
     det = cpu_detection(max_workers_hint=workers)
@@ -121,7 +130,9 @@ def make_engine(
         config,
         det,
         jobs,
-        worker_factory=lambda i, d: worker_cls(fail=fail, inline=inline, fail_message=fail_message),
+        worker_factory=lambda i, d: _with_speaker(
+            worker_cls(fail=fail, inline=inline, fail_message=fail_message), speaker
+        ),
         # Never the real Whisper in tests: a fake unless a test passes one.
         asr=asr or (lambda audio, sr, lang: "fake asr"),
         on_fatal=on_fatal or (lambda: None),

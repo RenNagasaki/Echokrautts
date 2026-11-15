@@ -32,6 +32,19 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   „nur Fehler“ (`chunk_length_s is very experimental`, Logits-Processor, `clean_up_tokenization_spaces`,
   `torch_dtype`, HF_TOKEN-Hinweis), danach altes Level zurück. Qwen ruft Whisper je Stimme OHNE `.txt`
   EINMAL (Sidecar wird geschrieben); die erste solche Zeile zahlt das Laden von Whisper (live ~10 s).
+- **`POST /speaker-embedding`** (2026-11-15, Plan `echokraut/docs/plans/game-voice-reference.md` §11.3):
+  Audio rein (wie `/asr-check`), L2-normierter Sprechervektor raus, nichts gespeichert. Worker-Protokoll
+  optional: `speaker_encoder` (Name des Vektorraums) + `speaker_embedding(audio, sr)`. **Qwen**:
+  `model.model.model.extract_speaker_embedding` (24 kHz, Name `<backend>-xvector`, 0.6B und 1.7B sind
+  verschiedene Räume), **XTTS**: `get_speaker_embedding` (22,05 kHz, 512 Werte, `xtts-v2-speaker`).
+  `Engine.speaker_encoder` ist alles-oder-nichts über den Pool UND verlangt denselben Namen je Worker;
+  sonst 501. `Engine.speaker_embedding` **leiht sich einen freien Worker** (`_free.get()`) wie ein
+  `/tts` — das Modell darf nicht zwei Dinge gleichzeitig tun —, wartet also hinter Generierungen.
+  Server: eigener `asyncio.Lock` (nicht der Whisper-Lock), 503 ab `max_queue`, 1–30 s, Nullvektor → 500.
+  `/health`: `speaker_embedding` (bool) + `speaker_encoder`. **Messung (deutsche FFXIV-Clips):** rohe
+  Vektoren liegen alle bei ~0,98 Kosinus — erst Zentrieren auf den Mittelwert vieler Clips macht sie
+  brauchbar; XTTS trennt Sprecherwechsel deutlich besser als Qwen (Details im Plugin-Plan §11.8).
+  Tests: `tests/test_speaker_embedding.py` (Fake-Encoder über `make_engine(speaker=…)`).
 - `src/server.py` — `create_app(config, engine=None)`: lifespan builds+starts engine, emits `ready`,
   parent-PID watchdog. Endpoints: `/tts` (StreamingResponse), `/samples`, `/languages`, `/cancel/{id}`,
   `/jobs/{id}`, `/health`, `/asr-check`, `/shutdown`, `/` (web UI). Optional Bearer `api_key`.

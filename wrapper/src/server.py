@@ -96,6 +96,17 @@ class AsrCheckRequest(BaseModel):
     language: Optional[str] = None
 
 
+class SpeakerEmbeddingRequest(BaseModel):
+    """``POST /speaker-embedding``: audio in, vector out, nothing stored (plan §11.3)."""
+
+    audio: str = Field(..., description="base64 PCM s16le 24 kHz mono.")
+
+
+# Shortest clip /speaker-embedding accepts: below this a speaker vector is noise
+# (the plugin only sends its 3-15 s reference candidates anyway).
+EMBED_MIN_SECONDS = 1.0
+
+
 # Display names of the backends for user-facing messages (owned by engines.py).
 BACKEND_NAMES = {spec.id: spec.name for spec in engines.ENGINES.values()}
 
@@ -278,6 +289,36 @@ def create_app(
     # need; bounded by max_queue like the engine, answering 503 beyond it.
     asr_lock = asyncio.Lock()
     asr_waiting = {"n": 0}
+    # /speaker-embedding: one at a time as well (a batch over every voiced NPC
+    # sends thousands), bounded the same way. Separate from the Whisper lock —
+    # the two do not share a model.
+    embed_lock = asyncio.Lock()
+    embed_waiting = {"n": 0}
+
+    def _decode_bounded(b64: str, min_s: float, max_s: float):
+        """base64 PCM → (float audio, seconds), 400 outside [min_s, max_s]."""
+        try:
+            audio = decode_pcm16(b64)
+        except InvalidInlineReference as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        seconds = audio.shape[-1] / float(INLINE_SAMPLE_RATE)
+        if seconds < min_s or seconds > max_s:
+            raise HTTPException(
+                status_code=400, detail=f"audio is {seconds:.2f}s, allowed {min_s:g}-{max_s:g}s"
+            )
+        return audio, seconds
+
+    @contextlib.asynccontextmanager
+    async def _serialized(lock: asyncio.Lock, waiting: dict, name: str):
+        """One call at a time behind ``lock``; 503 once ``max_queue`` callers wait."""
+        if waiting["n"] >= max(1, config.max_queue):
+            raise HTTPException(status_code=503, detail=f"{name} queue is full")
+        waiting["n"] += 1
+        try:
+            async with lock:
+                yield
+        finally:
+            waiting["n"] -= 1
 
     def _resolve_reference(eng: Engine, req: TtsRequest) -> Reference:
         """The request's reference as a sample path or an in-memory voice.
@@ -406,34 +447,53 @@ def create_app(
         reference clips. Same wire format as an inline ``ref_audio``.
         """
         eng: Engine = _engine(request)
-        try:
-            audio = decode_pcm16(req.audio)
-        except InvalidInlineReference as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        seconds = audio.shape[-1] / float(INLINE_SAMPLE_RATE)
-        if seconds > ASR_MAX_SECONDS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"audio is {seconds:.2f}s, at most {ASR_MAX_SECONDS:g}s allowed",
-            )
-        if asr_waiting["n"] >= max(1, config.max_queue):
-            raise HTTPException(status_code=503, detail="asr queue is full")
-        asr_waiting["n"] += 1
-        try:
-            async with asr_lock:
-                loop = asyncio.get_running_loop()
-                try:
-                    text = await loop.run_in_executor(
-                        None, eng.transcribe_pcm, audio, INLINE_SAMPLE_RATE, req.language
-                    )
-                except Exception as exc:  # noqa: BLE001 — surface as 500, keep serving
-                    ndjson.log(f"asr-check failed: {type(exc).__name__}: {exc}", level="warning")
-                    raise HTTPException(
-                        status_code=500, detail=f"asr failed: {type(exc).__name__}: {exc}"
-                    )
-        finally:
-            asr_waiting["n"] -= 1
+        audio, seconds = _decode_bounded(req.audio, 0.0, ASR_MAX_SECONDS)
+        async with _serialized(asr_lock, asr_waiting, "asr"):
+            loop = asyncio.get_running_loop()
+            try:
+                text = await loop.run_in_executor(
+                    None, eng.transcribe_pcm, audio, INLINE_SAMPLE_RATE, req.language
+                )
+            except Exception as exc:  # noqa: BLE001 — surface as 500, keep serving
+                ndjson.log(f"asr-check failed: {type(exc).__name__}: {exc}", level="warning")
+                raise HTTPException(
+                    status_code=500, detail=f"asr failed: {type(exc).__name__}: {exc}"
+                )
         return {"text": text, "seconds": round(seconds, 3)}
+
+    @app.post("/speaker-embedding", dependencies=[Depends(api_key_dep)])
+    async def speaker_embedding(req: SpeakerEmbeddingRequest, request: Request):
+        """Speaker vector of in-memory audio; nothing is stored (plan §11.3).
+
+        The plugin groups the clips of one speaker by these vectors to find
+        voice-actor changes. Same wire format as ``/asr-check``. The answer
+        names the encoder: vectors of different encoders are not comparable.
+        """
+        eng: Engine = _engine(request)
+        encoder = eng.speaker_encoder
+        if encoder is None:
+            raise HTTPException(
+                status_code=501,
+                detail=f"the {config.tts_backend} engine has no speaker encoder",
+            )
+        audio, seconds = _decode_bounded(req.audio, EMBED_MIN_SECONDS, ASR_MAX_SECONDS)
+        async with _serialized(embed_lock, embed_waiting, "speaker-embedding"):
+            try:
+                vec = await eng.speaker_embedding(audio, INLINE_SAMPLE_RATE)
+            except EngineFailed as exc:
+                raise HTTPException(status_code=503, detail=str(exc))
+            except Exception as exc:  # noqa: BLE001 — InferenceError & co: 500, keep serving
+                ndjson.log(f"speaker-embedding failed: {type(exc).__name__}: {exc}", level="warning")
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"speaker embedding failed: {type(exc).__name__}: {exc}",
+                )
+        return {
+            "embedding": [round(float(v), 6) for v in vec],
+            "encoder": encoder,
+            "dim": int(vec.shape[0]),
+            "seconds": round(seconds, 3),
+        }
 
     @app.get("/languages", dependencies=[Depends(api_key_dep)])
     async def languages(request: Request):

@@ -134,6 +134,7 @@ class QwenWorker:
         self.device = device
         self.sample_rate = DEFAULT_SAMPLE_RATE
         self._lang = config.language
+        self._backend = config.tts_backend
         self._non_streaming_mode = bool(config.qwen_non_streaming_mode)
         self._temperature = float(config.qwen_temperature)
         self._chunk_size = int(config.qwen_chunk_size)
@@ -253,6 +254,27 @@ class QwenWorker:
     ) -> np.ndarray:
         return drain_stream(self.infer_stream(ref_file, ref_text, gen_text, speed, language))
 
+    # ------------------------------------------------- speaker embedding
+    @property
+    def speaker_encoder(self) -> str:
+        """Name of the vector space ``speaker_embedding`` answers in. The 0.6B and
+        1.7B models carry different encoders, so the backend id is part of it —
+        vectors of different names must never be compared."""
+        return f"{self._backend}-xvector"
+
+    def speaker_embedding(self, audio: np.ndarray, sr: int) -> np.ndarray:
+        """x-vector of one clip, from memory (``POST /speaker-embedding``).
+
+        The model's own speaker encoder — the one ICL conditioning uses — so no
+        extra download. It wants 24 kHz mono float32."""
+        core = self._model.model.model
+        target = int(getattr(core, "speaker_encoder_sample_rate", DEFAULT_SAMPLE_RATE))
+        audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if sr != target:
+            audio = _to_contract(audio, sr, target)
+        vec = core.extract_speaker_embedding(audio=audio, sr=target)
+        return _as_vector(vec)
+
     def transcribe(self, audio_path: Path) -> str:
         """ASR fallback for a sample without sidecar — ICL needs the text."""
         from .asr import whisper_transcribe
@@ -262,6 +284,13 @@ class QwenWorker:
 
     def self_test(self) -> bool:
         return selftest.run(self)
+
+
+def _as_vector(vec) -> np.ndarray:
+    """Tensor (any device/dtype) or array → flat float32 numpy vector."""
+    if hasattr(vec, "detach"):
+        vec = vec.detach().float().cpu().numpy()
+    return np.asarray(vec, dtype=np.float32).reshape(-1)
 
 
 def _read_mono(path: Path) -> tuple[np.ndarray, int]:

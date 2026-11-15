@@ -273,6 +273,16 @@ class XTTSWorker:
             return tuple(t.half() if hasattr(t, "half") else t for t in latents)
         return latents
 
+    def _model_audio(self, audio, sr: int):
+        """Mono float32 → (1, n) tensor at ``XTTS_LOAD_SR``, clipped, on the model device."""
+        import torch  # lazy
+        import torchaudio  # lazy
+
+        t = torch.from_numpy(np.asarray(audio, dtype="float32").reshape(-1)).unsqueeze(0)
+        if sr != XTTS_LOAD_SR:
+            t = torchaudio.functional.resample(t, sr, XTTS_LOAD_SR)
+        return t.clip(-1, 1).to(self._model.device)
+
     def _inline_latents(self, ref: InlineReference) -> tuple:
         """``get_conditioning_latents`` for ONE in-memory clip, without a file.
 
@@ -286,10 +296,7 @@ class XTTSWorker:
         import torch  # lazy
         import torchaudio  # lazy
 
-        audio = torch.from_numpy(ref.audio.astype("float32", copy=False)).unsqueeze(0)
-        if ref.sample_rate != XTTS_LOAD_SR:
-            audio = torchaudio.functional.resample(audio, ref.sample_rate, XTTS_LOAD_SR)
-        audio = audio.clip(-1, 1).to(self._model.device)
+        audio = self._model_audio(ref.audio, ref.sample_rate)
         with torch.inference_mode():
             speaker_embedding = self._model.get_speaker_embedding(audio, XTTS_LOAD_SR)
             gpt_cond_latents = self._model.get_gpt_cond_latents(
@@ -350,6 +357,22 @@ class XTTSWorker:
             # CPU float32 array for float_to_pcm16.
             arr = wav_chunk.detach().to("cpu").numpy() if hasattr(wav_chunk, "detach") else np.asarray(wav_chunk)
             yield np.asarray(arr, dtype=np.float32).reshape(-1)
+
+    # ------------------------------------------------- speaker embedding
+    # The HiFi-GAN speaker encoder XTTS conditions on (512 values). One name for
+    # base model and finetunes: a finetune keeps the encoder frozen in coqui's
+    # recipe, but a custom model could differ — the plugin only compares vectors
+    # of ONE run, so a mismatch would at worst blur one batch, never mix runs.
+    speaker_encoder = "xtts-v2-speaker"
+
+    def speaker_embedding(self, audio, sr: int):
+        """Speaker vector of one clip, from memory (``POST /speaker-embedding``)."""
+        import torch  # lazy
+
+        t = self._model_audio(audio, sr)
+        with torch.inference_mode():
+            vec = self._model.get_speaker_embedding(t, XTTS_LOAD_SR)
+        return vec.detach().float().cpu().numpy().reshape(-1)
 
     def transcribe(self, audio_path: Path) -> str:
         # XTTS clones from the reference audio directly; it never needs the
