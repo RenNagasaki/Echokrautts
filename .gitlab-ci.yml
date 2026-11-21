@@ -4,8 +4,15 @@
 #   1. test   — run the unit suite (torch/f5-tts mocked) on every branch.
 #   2. mirror — additive push of all branches + tags to the GitHub mirror, main only.
 
+# Datenschutz-Gate vor dem GitHub-Mirror (Vorlage und Einrichtung: private/claude
+# › tools/ci/privacy-gate.gitlab-ci.yml).
+include:
+  - project: private/claude
+    file: tools/ci/privacy-gate.gitlab-ci.yml
+
 stages:
   - test
+  - privacy
   - mirror
 
 # ---------------------------------------------------------------------------
@@ -31,6 +38,12 @@ test:
 # Never `git push --mirror`: it deletes GitHub-only tags and breaks the
 # Releases attached to them. Additive push is purely safe for release assets.
 # ---------------------------------------------------------------------------
+# Datenschutz-Gate: laeuft genau dann, wenn gespiegelt wird (rules wie mirror-to-github),
+# und bricht den Mirror bei einem Verweis auf Person/Infrastruktur ab.
+privacy-gate:
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
 mirror-to-github:
   stage: mirror
   image: alpine/git:latest
