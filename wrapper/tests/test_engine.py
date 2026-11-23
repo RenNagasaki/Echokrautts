@@ -423,3 +423,27 @@ def test_engines_json_matches_the_backends_this_build_knows():
     assert listed == set(KNOWN_BACKENDS), (
         f"engines.json lists {sorted(listed)}, the engine knows {sorted(KNOWN_BACKENDS)}"
     )
+
+
+@pytest.mark.asyncio
+async def test_backend_declared_chunk_limit_overrides_the_config(config, monkeypatch):
+    # Qwen declares its own limit: a long line stays ONE chunk (one sampling run),
+    # otherwise its halves come out in different voices.
+    from src import engine as engine_mod
+
+    logs: list[str] = []
+    monkeypatch.setattr(engine_mod.ndjson, "log", lambda msg, level="info": logs.append(msg))
+
+    config.max_chars_per_chunk = 5  # would split "Eins." / "Zwei."
+    engine = make_engine(config, streaming=True)
+    await engine.start()
+    engine._workers[0].max_chars_per_chunk = 1000
+    job = engine._jobs.create()
+    params = TtsParams(sample="anna_de.wav", text="Eins. Zwei.")
+    path = engine.samples.resolve_path("anna_de.wav")
+    engine.admit()
+
+    _ = [c async for c in engine.stream(job, params, path)]
+
+    start = next(m for m in logs if m.startswith("tts request start:"))
+    assert "chunks=1" in start

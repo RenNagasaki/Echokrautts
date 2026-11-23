@@ -227,6 +227,25 @@ def test_inline_max_seconds_is_configurable(config):
     assert r.status_code == 200
 
 
+def test_backend_declared_inline_limit_replaces_the_config(config):
+    # Qwen declares 20 s: two game clips (~15.1 s with the pause) must pass, and
+    # /health tells the plugin so; a worker without a declaration keeps the config.
+    engine = make_engine(config)
+    with TestClient(create_app(config=config, engine=engine)) as c:
+        assert c.get("/health").json()["inline_ref_max_seconds"] == 15.0
+        assert c.post("/tts", json={"text": "Hallo.", "ref_audio": pcm_b64(18), "ref_text": "T"}).status_code == 400
+        engine._workers[0].max_inline_ref_seconds = 20.0
+        assert c.get("/health").json()["inline_ref_max_seconds"] == 20.0
+        r = c.post("/tts", json={"text": "Hallo.", "ref_audio": pcm_b64(18), "ref_text": "T"})
+    assert r.status_code == 200, r.text
+
+
+def test_qwen_declares_a_longer_inline_limit():
+    from src.qwen_backend import QwenWorker
+
+    assert QwenWorker.max_inline_ref_seconds == 20.0
+
+
 def test_backend_without_inline_support_answers_501(config):
     engine = make_engine(config, inline=False)
     with TestClient(create_app(config=config, engine=engine)) as c:

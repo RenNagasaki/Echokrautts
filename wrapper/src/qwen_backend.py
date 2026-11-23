@@ -125,6 +125,14 @@ class QwenWorker:
 
     supports_streaming = True
     supports_inline_reference = True
+    # One game line = one sampling run: split chunks are sampled independently and
+    # drift apart in voice (live 2026-11-15, 255 chars → 2 chunks → new voice
+    # mid-line). Qwen streams tokens, so a long chunk does not delay the first audio.
+    max_chars_per_chunk = 1000
+    # Longer than the 15 s default (engine.inline_ref_max_seconds): two game clips
+    # fit, which in a listening test (2026-11-15) removed the runs that came out in
+    # a wrong voice. Qwen's prompt is a few hundred codec tokens even at 20 s.
+    max_inline_ref_seconds = 20.0
 
     def __init__(self, config: Config, device: str, model_factory=None):
         if device != "cuda":

@@ -431,6 +431,20 @@ class Engine:
         )
 
     @property
+    def inline_ref_max_seconds(self) -> float:
+        """Longest inline reference ``/tts`` accepts: the backend's own limit when it declares one.
+
+        ``inline_ref_max_seconds`` (15 s) is what keeps F5 sane (its text budget is
+        ``22 - ref_seconds``). Qwen declares ``max_inline_ref_seconds`` itself: two game
+        clips of ~7-8 s plus the pause just miss 15 s, and in a listening test
+        (2026-11-15, Estinien) one clip at temperature 0.7 came out wrong in 2 of 8 runs,
+        two clips (15.1 s) in none. ``/health`` reports the value, the plugin sizes its
+        reference by it. The strictest worker wins (any worker may serve a request).
+        """
+        declared = self._declared_limit("max_inline_ref_seconds")
+        return float(declared if declared is not None else self._config.inline_ref_max_seconds)
+
+    @property
     def speaker_encoder(self) -> Optional[str]:
         """Name of the speaker-vector space, or None when unsupported.
 
@@ -567,6 +581,8 @@ class Engine:
             # Plan game-voice-reference §2.4/§5.3: the plugin only sends game
             # audio to a server that says it keeps it in memory.
             "inline_reference": self.supports_inline_reference,
+            # Longest reference /tts takes (seconds); older wrappers lack it = 15.
+            "inline_ref_max_seconds": self.inline_ref_max_seconds,
             "asr_check": True,
             # Plan game-voice-reference §11.3: voice-actor change detection.
             "speaker_embedding": self.speaker_encoder is not None,
@@ -598,6 +614,31 @@ class Engine:
             raise QueueFull("inference queue is full")
         self._pending += 1
 
+    def _chunk_limit(self) -> int:
+        """Characters per synthesis chunk: the backend's own limit when it declares one.
+
+        ``max_chars_per_chunk`` (250) protects XTTS (German limit ~253) and keeps the
+        first audio early for one-shot engines. A backend that streams tokens and
+        takes long text (Qwen) declares ``max_chars_per_chunk`` itself: every chunk
+        is a fresh sampling run, and live (2026-11-15) the second half of a 255-char
+        line came out in an audibly different voice.
+        """
+        declared = self._declared_limit("max_chars_per_chunk")
+        return int(declared) if declared is not None else self._config.max_chars_per_chunk
+
+    def _declared_limit(self, attr: str) -> Optional[float]:
+        """A limit EVERY worker declares as a positive number (the strictest wins), else None.
+
+        Backends override a config limit by declaring a class attribute; any worker may
+        serve a request, so one that does not declare it keeps the config for all.
+        """
+        values = [getattr(w, attr, None) for w in self._workers]
+        if not values or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in values
+        ):
+            return None
+        return min(values)
+
     async def stream(
         self, job: Job, params: TtsParams, reference: Reference
     ) -> AsyncIterator[bytes]:
@@ -623,7 +664,7 @@ class Engine:
             )
             ref_label = reference.name
 
-        chunks = chunk_text(params.text, self._config.max_chars_per_chunk)
+        chunks = chunk_text(params.text, self._chunk_limit())
         self._jobs.set_total(job, len(chunks))
 
         ndjson.log(

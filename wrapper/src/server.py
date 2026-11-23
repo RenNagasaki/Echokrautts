@@ -339,7 +339,7 @@ def create_app(
                 )
             try:
                 return build_reference(
-                    req.ref_audio, req.ref_text, req.ref_ids, config.inline_ref_max_seconds
+                    req.ref_audio, req.ref_text, req.ref_ids, eng.inline_ref_max_seconds
                 )
             except InvalidInlineReference as exc:
                 raise HTTPException(status_code=400, detail=str(exc))

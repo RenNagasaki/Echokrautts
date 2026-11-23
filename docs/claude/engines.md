@@ -53,6 +53,10 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
   **Option `qwen_xvec_only` entfernt (2026-11-15, User):** klang nur weniger nach der Stimme; xvec ist
   jetzt AUSSCHLIESSLICH der Rückfall ohne Transkript. Optionen bleiben `qwen_non_streaming_mode`,
   `qwen_temperature`, `qwen_chunk_size`.
+  **`QwenWorker.max_chars_per_chunk = 1000`** (2026-11-15, Live-Befund): die Engine teilt Text sonst
+  nach `max_chars_per_chunk` (250) — jeder Teil ist ein eigener Sampling-Lauf, und die zweite Hälfte
+  einer 255-Zeichen-Zeile klang hörbar anders (gleiche Referenz). `Engine._chunk_limit()` nimmt die
+  vom Worker erklärte Grenze vor der Config; XTTS/F5/MOSS/Pocket erklären keine (XTTS-Deutsch-Limit ~253).
   Gewichte per `snapshot_download(local_dir=models/qwen/<repo>)`. `EngineSpec.gpu_backends`
   (`cuda`/`rocm`/`rocm_win`): Bootstrap lehnt andere Geräte VOR dem Download ab
   (`engines.unsupported_device_reason`), die Engine baut auf fragilen Geräten NICHT auf die CPU um,
