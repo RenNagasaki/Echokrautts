@@ -11,12 +11,14 @@
 #
 # Umgebung (optional):
 #   GAMING_PC        ssh-Host-Alias               (Standard: gaming-pc)
-#   GAMING_PC_MAC    MAC-Adresse für WoL           (Standard: 08:BF:B8:1D:5A:98)
+#   GAMING_PC_MAC    MAC-Adresse für WoL           (ohne: kein Wake-on-LAN)
+#   WOL_BROADCAST    zusätzliche Broadcast-Adresse (z. B. 192.0.2.255; Standard: nur 255.255.255.255)
 #   REMOTE_TEST_DIR  Testordner auf dem PC         (Standard: E:/EchokrauttsTest — C: hat zu wenig Platz)
 set -euo pipefail
 
 HOST="${GAMING_PC:-gaming-pc}"
-MAC="${GAMING_PC_MAC:-08:BF:B8:1D:5A:98}"
+MAC="${GAMING_PC_MAC:-}"
+WOL_BROADCAST="${WOL_BROADCAST:-}"
 DIR="${REMOTE_TEST_DIR:-E:/EchokrauttsTest}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$REPO/windows-test-out"
@@ -40,13 +42,14 @@ remote()    { ssh -o BatchMode=yes "$HOST" "$1"; }
 # 1. PC erreichbar machen
 if ! reachable; then
     [[ $WAKE -eq 1 ]] || { echo "$HOST nicht erreichbar (--no-wake)." >&2; exit 1; }
+    [[ -n $MAC ]] || { echo "$HOST nicht erreichbar, GAMING_PC_MAC nicht gesetzt (kein Wake-on-LAN)." >&2; exit 1; }
     echo "==> $HOST schläft, sende Wake-on-LAN an $MAC"
-    python3 - "$MAC" <<'EOF'
+    python3 - "$MAC" "$WOL_BROADCAST" <<'EOF'
 import socket, sys
 mac = bytes.fromhex(sys.argv[1].replace(':', '').replace('-', ''))
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-for addr in ('255.255.255.255', '192.0.2.1'):
+for addr in ['255.255.255.255'] + [a for a in sys.argv[2:] if a]:
     s.sendto(b'\xff' * 6 + mac * 16, (addr, 9))
 EOF
     for _ in $(seq 1 30); do reachable && break; sleep 10; done

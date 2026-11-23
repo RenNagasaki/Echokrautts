@@ -199,19 +199,19 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
 - Global rules still apply: no AI attribution in commits; ask before commit. **`CLAUDE.md` IST hier
   committbar** (globale Regel seit 2026-07-19 umgekehrt, Ausnahme sind nur Repos unter `Restricted/`);
   gitignored bleibt `.claude/` (Worklog + verify.ps1).
-- **Remotes:** `origin` = GitLab (`gitlab.example.org/echotools/echokrautts.git`, primary).
-  GitHub (`RenNagasaki/Echokrautts`) is a read-only mirror, kept additive by CI. Default branch `main`.
+- **Remotes:** `origin` = GitLab (private GitLab, project `echotools/echokrautts`, primary).
+  GitHub (`RenNagasaki/Echokrautts`) is a read-only snapshot mirror (CI, since 2026-11-23). Default branch `main`.
 
 ## CI (`.gitlab-ci.yml`)
 - **Not the C# Dalamud pipeline** — no SonarQube/.NET here. Two stages:
   - `test` (every branch): `python:3.12-slim`, installs only dev deps (`pytest pytest-asyncio
     httpx fastapi numpy`) — NOT `pip install .[dev]` (that pulls f5-tts→torch, which tests mock),
     then `cd wrapper && python -m pytest -q`.
-  - `mirror-to-github` (`main` only): additive `git push github --all --force` + `--tags` to
-    hardcoded `RenNagasaki/Echokrautts`. **Never `--mirror`** (deletes GitHub-only release tags).
+  - `privacy-gate` (`tree` mode) → `mirror-to-github` (`main` + tags): orphan snapshot commit of the
+    pipeline tree, force-pushed to `main` of hardcoded `RenNagasaki/Echokrautts`; tag pipelines repoint
+    the tag at the snapshot (non-force). **Never `--mirror`** (deletes GitHub-only release tags).
 - CI/CD vars needed: `GITHUB_USER` (PAT owner / auth identity, ≠ repo owner) + `GITHUB_PAT`.
-- **Mirror is live and full-history** (verified 2026-08-07: GitHub `main` = GitLab `main`, tags
-  `0.0.0.1`–`0.0.0.5` present). Unlike Echokraut, which switched to a *snapshot* mirror (orphan
-  commit per push, no history on GitHub) — Echokrautts still pushes the real history. Switching to
-  the snapshot form is a deliberate, separate decision; the release-triggered Docker build works
-  either way (the workflow file travels in the tree, tags get repointed).
+- **Snapshot mirror since 2026-11-23** (like Echokraut; before: full history, which the privacy gate
+  blocked). Old tags `0.0.0.1`–`0.0.0.5` and other old refs on GitHub still point at the full history;
+  removing them is a manual step. The release-triggered Docker build works either way (the workflow
+  file travels in the tree, tags get repointed).
