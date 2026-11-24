@@ -447,3 +447,121 @@ async def test_backend_declared_chunk_limit_overrides_the_config(config, monkeyp
 
     start = next(m for m in logs if m.startswith("tts request start:"))
     assert "chunks=1" in start
+
+
+# ---------------------------------------------------------------------------
+# A cancel must not hand the worker back while its executor call still runs.
+# Up to 0.0.1.8 a client disconnect cancelled the stream inside
+# run_in_executor; the worker went back to the pool, the next request ran on
+# the SAME model at the same time and coqui's shared prefix state made CUDA
+# die with "Indexing.cu: srcIndex < srcSelectDimSize".
+
+
+class _OverlapProbe:
+    """Counts how many calls run on one worker at the same time."""
+
+    def __init__(self):
+        import threading
+
+        self.lock = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+
+    def step(self, seconds: float = 0.3):
+        import time
+
+        with self.lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        time.sleep(seconds)
+        with self.lock:
+            self.active -= 1
+
+
+def _probe_engine(config, probe, streaming):
+    class ProbeWorker(FakeWorker):
+        supports_streaming = streaming
+
+        def infer(self, *args, **kwargs):
+            probe.step()
+            return np.zeros(480, dtype=np.float32)
+
+        def infer_stream(self, *args, **kwargs):
+            for _ in range(3):
+                probe.step()
+                yield np.zeros(480, dtype=np.float32)
+
+    det = Detection(backend="cpu", device="cpu", torch_index_url="", max_workers_hint=1)
+    return Engine(
+        config, det, JobRegistry(),
+        worker_factory=lambda i, d: ProbeWorker(),
+        asr=lambda a, s, l: "x", on_fatal=lambda: None,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_cancel_mid_inference_never_overlaps_the_next_request(config, streaming):
+    probe = _OverlapProbe()
+    engine = _probe_engine(config, probe, streaming)
+    await engine.start()
+    path = engine.samples.resolve_path("anna_de.wav")
+
+    async def consume(text):
+        job = engine._jobs.create()
+        engine.admit()
+        async for _ in engine.stream(job, TtsParams(sample="anna_de.wav", text=text), path):
+            pass
+
+    first = asyncio.create_task(consume("Ein langer Satz."))
+    await asyncio.sleep(0.1)  # inside the executor call
+    first.cancel()  # client disconnect
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    # The cancel only returned once the call had ended: nothing runs any more.
+    assert probe.active == 0
+    await consume("Kurz.")  # the only worker again
+
+    assert probe.max_active == 1
+    assert engine._free.qsize() == 1  # worker back in the pool exactly once
+
+
+@pytest.mark.asyncio
+async def test_run_to_completion_returns_result_and_raises_errors():
+    from src.engine import _run_to_completion
+
+    loop = asyncio.get_running_loop()
+    assert await _run_to_completion(loop, lambda a, b: a + b, 2, 3) == 5
+
+    def boom():
+        raise ValueError("bad")
+
+    with pytest.raises(ValueError, match="bad"):
+        await _run_to_completion(loop, boom)
+
+
+@pytest.mark.asyncio
+async def test_run_to_completion_survives_repeated_cancels():
+    import threading
+
+    from src.engine import _run_to_completion
+
+    loop = asyncio.get_running_loop()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocking():
+        release.wait(5)
+        finished.set()
+
+    task = asyncio.create_task(_run_to_completion(loop, blocking))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    await asyncio.sleep(0.05)
+    task.cancel()  # a second cancel must not cut the wait short either
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert finished.is_set()

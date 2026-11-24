@@ -8,6 +8,9 @@ import os
 import sys
 import types
 
+import numpy as np
+import pytest
+
 from src import xtts_backend
 from src.config import Config
 
@@ -260,3 +263,65 @@ def test_resolve_model_dir_accepts_checkpoint_file_path(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "TTS.utils.manage", fake_manage)
 
     assert xtts_backend._resolve_model_dir(cfg) == str(snapshot)
+
+
+# ---------------------------------------------------------------------------
+# One computation per model: coqui keeps the request's text prefix on the model,
+# so a second call at the same time would corrupt the first (CUDA Indexing.cu
+# assert). The worker refuses it with an ordinary error instead.
+
+
+def _guarded_stub(model):
+    import threading
+
+    worker = _worker_stub(model, fp16=False)
+    worker._busy = threading.Lock()
+    worker._lang = "de"
+    worker._stream_chunk_size = 20
+    worker._cond_cache["voice.wav"] = ("latent", "speaker")
+    return worker
+
+
+def test_second_call_while_computing_raises_busy():
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    def slow_inference(*args, **kwargs):
+        entered.set()
+        release.wait(5)
+        return {"wav": [0.0]}
+
+    worker = _guarded_stub(types.SimpleNamespace(inference=slow_inference))
+    t = threading.Thread(target=worker.infer, args=("voice.wav", "", "Hallo.", 32, 1.0))
+    t.start()
+    assert entered.wait(5)
+    try:
+        with pytest.raises(xtts_backend.WorkerBusyError):
+            worker.infer("voice.wav", "", "Zweiter.", 32, 1.0)
+        with pytest.raises(xtts_backend.WorkerBusyError):
+            next(worker.infer_stream("voice.wav", "", "Dritter.", 1.0))
+    finally:
+        release.set()
+        t.join(5)
+    # Released afterwards: the next call goes through.
+    assert len(worker.infer("voice.wav", "", "Wieder frei.", 32, 1.0)) == 1
+
+
+def test_stream_holds_the_model_only_inside_a_step():
+    # Between two parts (suspended at yield) the model is free; while a step
+    # runs, it is not.
+    holder = {}
+
+    def inference_stream(*args, **kwargs):
+        for _ in range(2):
+            holder["locked_in_step"] = worker._busy.locked()
+            yield np.zeros(4, dtype=np.float32)
+
+    worker = _guarded_stub(types.SimpleNamespace(inference_stream=inference_stream))
+    gen = worker.infer_stream("voice.wav", "", "Hallo.", 1.0)
+    next(gen)
+    assert holder["locked_in_step"] is True
+    assert worker._busy.locked() is False
+    assert len(list(gen)) == 1
+    assert worker._busy.locked() is False

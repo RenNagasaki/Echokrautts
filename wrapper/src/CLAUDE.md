@@ -134,7 +134,18 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   `bootstrap.main`, `uv run`, `install_linux.sh` uses `exec`). **EchokrautLocalInstaller restarts
   on exactly 75** (`WrapperRestartPolicy`, max 3 per 15 min) — keep both constants in sync.
   Engine takes `on_fatal` (injectable; tests pass a recorder). Tests: `tests/test_fatal_device_error.py`.
-  The *cause* of the fp16 `Indexing.cu` assert is a separate open item.
+  **Cause of the `Indexing.cu: srcIndex < srcSelectDimSize` assert (found 2026-11-24, not fp16):**
+  a cancel inside `run_in_executor` returned at once while the thread kept computing; `finally`
+  handed the worker back and the next request ran on the SAME model concurrently. Coqui stores the
+  text prefix on the model (`store_prefix_emb`) and indexes the mel position embedding with
+  `cache_len - prefix_len`, so the old thread got a negative / >= 608 index. Up to 0.0.1.8 a client
+  disconnect cancelled the stream this way; since the response cache only `cancel_event` does.
+  Fix: every executor call that holds a worker goes through `_run_to_completion` (waits for the
+  call, then re-raises the cancel; `asyncio.wait` never cancels what it waits for) and
+  `_stream_chunk` closes the generator in `finally`. Guard: `XTTSWorker._exclusive()` (non-blocking
+  lock per step, never across a `yield`) raises `WorkerBusyError` instead of a CUDA assert.
+  **Never `await loop.run_in_executor(...)` directly on a worker call.** Tests:
+  `test_cancel_mid_inference_never_overlaps_the_next_request`, `test_second_call_while_computing_raises_busy`.
 - `src/engine.py` — `Engine`: worker pool (model loaded once), `admit()` (503 backpressure) +
   `stream()` (per-chunk PCM, cancel checks, worker rebuild on crash). `worker_factory` injectable
   for tests; `_default_factory` picks `F5TTSWorker` vs `XTTSWorker` by `config.tts_backend` (XTTS

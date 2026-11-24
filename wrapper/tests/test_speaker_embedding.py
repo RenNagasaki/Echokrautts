@@ -7,6 +7,7 @@ one speaker by these vectors to find voice-actor changes.
 from __future__ import annotations
 
 import sys
+import threading
 import types
 
 import numpy as np
@@ -191,6 +192,7 @@ def test_xtts_resamples_to_its_encoder_rate(monkeypatch):
         sys.modules, "torchaudio", types.SimpleNamespace(functional=types.SimpleNamespace(resample=resample))
     )
     worker = xtts_backend.XTTSWorker.__new__(xtts_backend.XTTSWorker)
+    worker._busy = threading.Lock()  # set by __init__, skipped here
     worker._model = types.SimpleNamespace(
         device="cpu", get_speaker_embedding=lambda t, sr: seen.setdefault("sr", sr) and _Vec()
     )

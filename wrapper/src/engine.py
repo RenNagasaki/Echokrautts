@@ -363,6 +363,33 @@ def _worker_ref(reference: "Reference") -> "str | InlineReference":
 _STREAM_DONE = object()
 
 
+async def _run_to_completion(loop: asyncio.AbstractEventLoop, fn: Callable, *args):
+    """Run a blocking worker call in the executor; a cancel waits for it to end.
+
+    ``run_in_executor`` cannot stop a thread: a plain ``await`` that gets
+    cancelled returns at once while the thread keeps computing on the worker's
+    model. The caller's ``finally`` then hands the worker back to the pool and
+    the next request runs on the same model at the same time. Coqui keeps the
+    text prefix on the model (``store_prefix_emb``), so the old thread then
+    indexes its position embedding with the new prefix length — negative or past
+    the table — and CUDA dies with ``Indexing.cu: srcIndex < srcSelectDimSize``
+    (cancel by client disconnect up to 0.0.1.8). So: wait for the call to
+    finish, then re-raise the cancel."""
+    fut = loop.run_in_executor(None, fn, *args)
+    cancelled = False
+    while not fut.done():
+        try:
+            # asyncio.wait never cancels what it waits for.
+            await asyncio.wait({fut})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not fut.cancelled():
+            fut.exception()  # retrieved: the cancel wins, no "never retrieved" noise
+        raise asyncio.CancelledError
+    return fut.result()
+
+
 def _pump_next(gen: Iterator[np.ndarray]) -> object:
     """Pull one item from a sync generator, returning ``_STREAM_DONE`` at the end.
 
@@ -474,7 +501,7 @@ class Engine:
             raise EngineFailed(f"engine failed, restarting: {self._fatal}")
         worker = await self._free.get()
         try:
-            vec = await self._loop.run_in_executor(None, worker.speaker_embedding, audio, sample_rate)
+            vec = await _run_to_completion(self._loop, worker.speaker_embedding, audio, sample_rate)
         finally:
             self._free.put_nowait(worker)
         vec = np.asarray(vec, dtype=np.float32).reshape(-1)
@@ -781,8 +808,8 @@ class Engine:
     ) -> bytes:
         assert self._loop is not None
         try:
-            wav = await self._loop.run_in_executor(
-                None,
+            wav = await _run_to_completion(
+                self._loop,
                 worker.infer,
                 _worker_ref(reference),
                 ref_text or "",
@@ -829,14 +856,21 @@ class Engine:
             gen = worker.infer_stream(_worker_ref(reference), ref_text or "", chunk, params.speed, params.language)
         except Exception as exc:  # noqa: BLE001 — isolate and surface as HTTP 500
             raise InferenceError(f"{type(exc).__name__}: {exc}") from exc
-        while True:
-            try:
-                part = await self._loop.run_in_executor(None, _pump_next, gen)
-            except Exception as exc:  # noqa: BLE001
-                raise InferenceError(f"{type(exc).__name__}: {exc}") from exc
-            if part is _STREAM_DONE:
-                return
-            yield float_to_pcm16(part)  # type: ignore[arg-type]
+        try:
+            while True:
+                try:
+                    # Never leaves while next(gen) still runs (see _run_to_completion).
+                    part = await _run_to_completion(self._loop, _pump_next, gen)
+                except Exception as exc:  # noqa: BLE001
+                    raise InferenceError(f"{type(exc).__name__}: {exc}") from exc
+                if part is _STREAM_DONE:
+                    return
+                yield float_to_pcm16(part)  # type: ignore[arg-type]
+        finally:
+            # Not running any more (waited above): release the generator's
+            # KV cache now instead of whenever it is garbage-collected.
+            with contextlib.suppress(Exception):
+                gen.close()
 
     def _enter_fatal(self, message: str) -> None:
         """Mark the engine failed (idempotent), report it, and trigger the exit."""

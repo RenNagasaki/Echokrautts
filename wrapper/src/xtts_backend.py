@@ -22,7 +22,9 @@ and the unit test suite — import without those heavy deps installed.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -53,6 +55,17 @@ XTTS_LANGUAGES = frozenset(
         "cs", "ar", "zh-cn", "ja", "hu", "ko", "hi",
     }
 )
+
+
+class WorkerBusyError(RuntimeError):
+    """A second call reached an XTTS model that is still computing.
+
+    Coqui keeps per-request state on the model (the text prefix of
+    ``store_prefix_emb``), so two calls at once corrupt each other — on CUDA as a
+    ``device-side assert`` (``Indexing.cu: srcIndex < srcSelectDimSize``) that
+    kills the whole process. Failing here keeps it an ordinary request error.
+    The engine never lets this happen (``engine._run_to_completion``); this is
+    the guard should that ever break again."""
 
 
 def _should_use_fp16(config: Config, device: str) -> bool:
@@ -221,6 +234,8 @@ class XTTSWorker:
         # (en/de/fr/ja) that match the wrapper's language keys directly.
         self._lang = config.language
         self._cond_cache: dict[str, tuple] = {}
+        # One computation on the model at a time (see WorkerBusyError).
+        self._busy = threading.Lock()
         # Inline references: bounded (keys come from requests), RAM only.
         self._inline_cache: ConditioningCache = ConditioningCache(config.inline_ref_cache_size)
 
@@ -248,6 +263,16 @@ class XTTSWorker:
         sr = getattr(getattr(xtts_config, "audio", None), "output_sample_rate", None)
         if isinstance(sr, int) and sr > 0:
             self.sample_rate = sr
+
+    @contextlib.contextmanager
+    def _exclusive(self):
+        """Hold the model for one computation; a concurrent call fails fast."""
+        if not self._busy.acquire(blocking=False):
+            raise WorkerBusyError("XTTS model is already computing another request")
+        try:
+            yield
+        finally:
+            self._busy.release()
 
     def _conditioning(self, ref_file: "str | InlineReference") -> tuple:
         """(gpt_cond_latent, speaker_embedding) for a sample, cached by path —
@@ -317,15 +342,16 @@ class XTTSWorker:
         # the audio directly and has no NFE steps). ``language`` selects the
         # target language per request (XTTS is multilingual → no reload); falls
         # back to the startup language when omitted.
-        gpt_cond_latent, speaker_embedding = self._conditioning(ref_file)
-        out = self._model.inference(
-            gen_text,
-            language or self._lang,
-            gpt_cond_latent,
-            speaker_embedding,
-            speed=speed,
-            enable_text_splitting=False,
-        )
+        with self._exclusive():
+            gpt_cond_latent, speaker_embedding = self._conditioning(ref_file)
+            out = self._model.inference(
+                gen_text,
+                language or self._lang,
+                gpt_cond_latent,
+                speaker_embedding,
+                speed=speed,
+                enable_text_splitting=False,
+            )
         return np.asarray(out["wav"], dtype=np.float32)
 
     def infer_stream(
@@ -343,8 +369,9 @@ class XTTSWorker:
         item at a time in a thread. ``ref_text`` is ignored (XTTS clones from the
         audio alone); ``language`` selects the target language per request (no
         reload), defaulting to the startup language when omitted."""
-        gpt_cond_latent, speaker_embedding = self._conditioning(ref_file)
-        for wav_chunk in self._model.inference_stream(
+        with self._exclusive():
+            gpt_cond_latent, speaker_embedding = self._conditioning(ref_file)
+        stream = self._model.inference_stream(
             gen_text,
             language or self._lang,
             gpt_cond_latent,
@@ -352,7 +379,15 @@ class XTTSWorker:
             speed=speed,
             enable_text_splitting=False,
             stream_chunk_size=self._stream_chunk_size,
-        ):
+        )
+        while True:
+            # Held per step, never across the yield: coqui's generator does its
+            # work (incl. store_prefix_emb on the first step) inside next().
+            with self._exclusive():
+                try:
+                    wav_chunk = next(stream)
+                except StopIteration:
+                    return
             # XTTS yields torch tensors on the compute device; move to a flat
             # CPU float32 array for float_to_pcm16.
             arr = wav_chunk.detach().to("cpu").numpy() if hasattr(wav_chunk, "detach") else np.asarray(wav_chunk)
@@ -370,7 +405,7 @@ class XTTSWorker:
         import torch  # lazy
 
         t = self._model_audio(audio, sr)
-        with torch.inference_mode():
+        with self._exclusive(), torch.inference_mode():
             vec = self._model.get_speaker_embedding(t, XTTS_LOAD_SR)
         return vec.detach().float().cpu().numpy().reshape(-1)
 
