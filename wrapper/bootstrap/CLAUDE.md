@@ -98,6 +98,12 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
     Dockerfile nennt es deshalb ausdrücklich. MOSS braucht transformers, deklariert es aber nicht
     (`--no-deps`) → der transformers-Pin wird im Basisschritt installiert, nicht nur als Constraint.
   - Aufräumen nicht mehr genutzter Gewichte macht **nur der User von Hand** (Entscheidung 2026-11-12).
+  - **Ablehnen vor dem ersten Byte:** `step_deps` prüft zuerst `engines.unsupported_device_reason`
+    (Qwen ohne passende GPU) und `engines.unsupported_language_reason` (Engines mit
+    `EngineSpec.language_tables`, z. B. Pocket ohne `ja` → `boot.unsupported_language`). Vorher hat
+    Pocket+ja die 6,3-GB-`.venv` installiert und erst in `step_model` abgebrochen (E2E B10, 2026-11-26).
+  - **`FatalError` mit `i18n.t(...)`** geht über `exc.message` raus, nie `str(exc)`: nur das
+    `i18n.Text` trägt den `key` bis ins NDJSON.
 - (Historisch) `--tts-backend` (config `tts_backend`, default `f5`) selects the engine. `_default_factory` in `engine.py` picks `F5TTSWorker` vs `XTTSWorker` (XTTS imported
   lazily). Bootstrap forwards the choice via `F5W_TTS_BACKEND`; `/health` reports `tts_backend`.
 

@@ -30,7 +30,7 @@ from typing import Iterator, Optional
 
 import numpy as np
 
-from . import hfcache, i18n, ndjson, progress, selftest
+from . import engines, hfcache, i18n, ndjson, progress, selftest
 from .config import Config, load_config
 from .inline_ref import ConditioningCache, InlineReference
 from .streaming import drain_stream
@@ -83,12 +83,7 @@ def language_folder(config: Config, language: Optional[str] = None) -> str:
                     level="warning",
                 )
             return str(folder)
-    available = sorted({c for table in config.pocket_languages.values() for c in (table or {})})
-    raise ValueError(
-        f"Pocket TTS hat kein Modell für Sprache {code!r} "
-        f"(verfügbar: {', '.join(available)}). "
-        "Wähle eine andere Engine oder Sprache."
-    )
+    raise ValueError(engines.unsupported_language_reason(engines.ENGINES["pocket"], config, code))
 
 
 def _model_dir(config: Config) -> Path:

@@ -181,6 +181,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "fr": "{name} nécessite une carte graphique NVIDIA (AMD avec ROCm est expérimental) ; détecté : '{backend}'. Choisissez XTTS, F5 ou MOSS.",
         "ja": "{name} には NVIDIA のグラフィックカードが必要です（AMD + ROCm は実験的）。検出結果: '{backend}'。XTTS、F5、MOSS のいずれかを選んでください。",
     },
+    "boot.unsupported_language": {
+        "en": "{name} has no model for language {code} (available: {available}). Choose another engine or language.",
+        "de": "{name} hat kein Modell für Sprache {code} (verfügbar: {available}). Wähle eine andere Engine oder Sprache.",
+        "fr": "{name} n'a pas de modèle pour la langue {code} (disponibles : {available}). Choisissez un autre moteur ou une autre langue.",
+        "ja": "{name} には言語 {code} のモデルがありません（利用可能: {available}）。別のエンジンか言語を選んでください。",
+    },
     # ------------------------------------------------------- bootstrap steps
     "step.uv_present": {
         "en": "uv present", "de": "uv vorhanden", "fr": "uv présent", "ja": "uv は導入済み",

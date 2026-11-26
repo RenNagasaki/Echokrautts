@@ -58,6 +58,11 @@ UV_ASSETS = {
 class FatalError(Exception):
     """Unrecoverable bootstrap failure → NDJSON error(fatal) + non-zero exit."""
 
+    @property
+    def message(self) -> str:
+        """The text as raised: an ``i18n.Text`` keeps its key, ``str(exc)`` would drop it."""
+        return self.args[0] if len(self.args) == 1 and isinstance(self.args[0], str) else str(self)
+
 
 # Keep the job-object handle alive for the whole bootstrap lifetime; if it is
 # garbage-collected the job closes early and kills everything prematurely.
@@ -634,7 +639,8 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     spec = engines.spec_for(config.tts_backend)
     # Before a single byte is downloaded: Qwen on a machine without a usable
     # GPU would be gigabytes for an engine that cannot run there.
-    reason = engines.unsupported_device_reason(spec, det.backend)
+    # The same for a language the engine has no model for (Pocket: no Japanese).
+    reason = engines.unsupported_device_reason(spec, det.backend) or engines.unsupported_language_reason(spec, config)
     if reason:
         raise FatalError(reason)
     group = spec.group
@@ -1135,7 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
         step_model(config)
         return step_serve(config)
     except FatalError as exc:
-        ndjson.error(str(exc), fatal=True)
+        ndjson.error(exc.message, fatal=True)
         return 1
     except KeyboardInterrupt:
         ndjson.shutdown()

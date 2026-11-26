@@ -224,9 +224,10 @@ async def _trigger_shutdown(app: FastAPI) -> None:
     if engine is not None:
         await engine.aclose()
     ndjson.shutdown()
-    # Ask uvicorn to stop; fall back to SIGINT to self.
+    # raise_signal runs uvicorn's SIGINT handler (graceful stop, exit 0). Not
+    # os.kill: on Windows that is TerminateProcess with exit code 2.
     with contextlib.suppress(Exception):
-        os.kill(os.getpid(), signal.SIGINT)
+        signal.raise_signal(signal.SIGINT)
 
 
 def create_app(

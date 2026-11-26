@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src import engines
+from src import engines, i18n
 from src.config import Config, load_config
 from src.engine import _default_factory
 from src.inline_ref import InlineReference
@@ -117,11 +117,14 @@ def test_inline_reference_goes_in_as_a_tensor(setup, monkeypatch):
     assert model.encoded == [("tensor", (1, -1), (2400,))]
 
 
-def test_no_japanese_model(setup):
+def test_no_japanese_model(setup, monkeypatch):
     config, template_dir = setup
+    monkeypatch.setattr(i18n, "_active", i18n.active())
+    i18n.set_language("ja")
     with pytest.raises(ValueError) as err:
         language_folder(Config(tts_backend="pocket", language="ja"))
-    assert "ja" in str(err.value) and "de" in str(err.value)
+    expected = i18n.t("boot.unsupported_language", name="Pocket TTS", code="'ja'", available="de, en, es, fr, it, pt")
+    assert str(err.value) == expected
     with pytest.raises(ValueError):
         _worker(Config(tts_backend="pocket", language="ja", models_dir=config.models_dir), template_dir)
 

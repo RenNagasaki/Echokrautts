@@ -45,6 +45,11 @@ class EngineSpec:
     the bootstrap refuses the install up front, and a GPU worker that fails to
     build stops the server instead of quietly rebuilding on the CPU — where
     such an engine would be unusably slow."""
+    language_tables: str = ""
+    """Config field with ``{size: {language code: model}}`` tables when the
+    engine has models for only some languages (Pocket: ``pocket_languages``);
+    empty = every wrapper language. Lets the bootstrap refuse an unknown
+    language before step ``deps`` installs gigabytes for it."""
 
 
 CLASSIC_GROUP = "classic"
@@ -68,7 +73,7 @@ ENGINES: dict[str, EngineSpec] = {
         # CPU engine, one model per language (like F5); fits the classic venv
         # (no transformers needed, hub/tokenizers/numpy ranges agree).
         EngineSpec("pocket", "Pocket TTS", CLASSIC_GROUP, "src.pocket_backend", per_language=True,
-                   model_variant=("pocket_layers", "pocket_revision")),
+                   model_variant=("pocket_layers", "pocket_revision"), language_tables="pocket_languages"),
         EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
         EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
     )
@@ -91,6 +96,20 @@ def unsupported_device_reason(spec: EngineSpec, backend: str) -> str | None:
     from . import i18n
 
     return i18n.t("boot.unsupported_device", name=spec.name, backend=backend)
+
+
+def unsupported_language_reason(spec: EngineSpec, config, language: str | None = None) -> str | None:
+    """Why ``spec`` has no model for ``language`` (default: the configured one) — None when it has."""
+    if not spec.language_tables:
+        return None
+    tables = getattr(config, spec.language_tables) or {}
+    available = sorted({code for table in tables.values() for code in (table or {})})
+    code = (language or config.language or "").lower()
+    if code in available:
+        return None
+    from . import i18n
+
+    return i18n.t("boot.unsupported_language", name=spec.name, code=repr(code), available=", ".join(available))
 
 
 def spec_for(backend: str) -> EngineSpec:

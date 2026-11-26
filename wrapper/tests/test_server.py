@@ -374,3 +374,24 @@ def test_tts_answers_503_after_a_fatal_device_error(config):
     assert r.status_code == 503
     assert "device-side assert" in r.json()["detail"]
     assert health["status"] == "failed"
+
+
+def test_shutdown_reaches_the_servers_sigint_handler_and_stays_in_process():
+    # Windows: os.kill(own pid, SIGINT) is TerminateProcess with exit code 2, so
+    # uvicorn never shut down and the bootstrap reported exit 2 after a clean
+    # "shutdown" event (E2E B10, 2026-11-26). Uvicorn's own SIGINT handler must
+    # get the signal, so it stops gracefully and exits 0.
+    import asyncio
+    import signal
+
+    from fastapi import FastAPI
+
+    from src.server import _trigger_shutdown
+
+    received = []
+    previous = signal.signal(signal.SIGINT, lambda sig, _frame: received.append(sig))
+    try:
+        asyncio.run(_trigger_shutdown(FastAPI()))
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert received == [signal.SIGINT]
