@@ -47,6 +47,7 @@ privacy-gate:
   variables:
     PRIVACY_SCAN_MODE: tree   # Snapshot-Mirror: nur der gespiegelte Baum zaehlt
 
+# site-check: not-listed
 mirror-to-github:
   stage: mirror
   image: alpine/git:latest
