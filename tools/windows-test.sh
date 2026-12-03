@@ -29,7 +29,7 @@ for a in "$@"; do
         --keep) KEEP=1 ;;
         --cold) COLD=1 ;;
         --no-wake) WAKE=0 ;;
-        xtts|f5|moss|pocket|pocket-6|qwen-0.6b|qwen-1.7b) ENGINES+=("$a") ;;  # pocket-6 = Pocket, 6 Layer
+        xtts|f5|moss|pocket|pocket-6|qwen-0.6b|qwen-1.7b|omnivoice|omnivoice-8|omnivoice-32) ENGINES+=("$a") ;;  # pocket-6 = Pocket, 6 Layer; omnivoice-8/-32 = OmniVoice mit 8/32 Schritten
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "Unbekanntes Argument: $a" >&2; exit 2 ;;
     esac
@@ -77,6 +77,7 @@ failed=()
 for e in "${ENGINES[@]}"; do
     backend="$e"; extra=""
     [[ "$e" == pocket-6 ]] && { backend=pocket; extra="--pocket-layers 6"; }
+    [[ "$e" == omnivoice-8 || "$e" == omnivoice-32 ]] && { backend=omnivoice; extra="--omnivoice-steps ${e#omnivoice-}"; }
     args="-Backend $backend -ExpectBackend cuda"
     [[ "$backend" == moss || "$backend" == pocket ]] || args="$args -ExpectDevice cuda"
     [[ -n "$extra" ]] && args="$args -Extra '$extra'"

@@ -109,3 +109,7 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   Generierung ruft `eng.admit()` (Queue-Platz); Treffer/Teilen kosten keinen Worker. Der Rate-Limiter
   zählt weiterhin jede Anfrage. Header `X-Cache` (miss/shared/hit/bypass/off), `/health
   response_cache`. Die Web-UI schickt immer `no_cache: true`. Tests: `tests/test_response_cache.py`.
+- **OmniVoice (2026-12-03):** `/health` trägt `omnivoice_steps` (int) nur bei Engine `omnivoice`, bei allen
+  anderen fehlt das Feld. `/tts` ohne Transkript für die Referenz → **422** mit `omnivoice.no_ref_text`
+  (Vorprüfung in `server.py` vor `admit()` über `Engine.resolve_ref_text`, `MissingRefText`;
+  `Engine.stream` prüft noch einmal vor der Worker-Vergabe), nie 500 + Worker-Neubau.

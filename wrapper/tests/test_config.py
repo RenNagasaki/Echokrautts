@@ -1,7 +1,10 @@
 import json
 from pathlib import Path
 
-from src.config import Config, load_config
+import pytest
+
+from src import i18n
+from src.config import Config, load_config, omnivoice_steps_reason
 
 
 def _write_cfg(tmp_path: Path, **over) -> Path:
@@ -125,3 +128,61 @@ def test_normalized_exts():
 def test_custom_model_path_under_models(tmp_path):
     cfg = Config(models_dir=str(tmp_path / "abs"))
     assert cfg.custom_model_path == tmp_path / "abs" / "echokraut_custom"
+
+
+@pytest.fixture
+def _english():
+    before = i18n.active()
+    i18n.set_language("en")
+    yield
+    i18n.set_language(before)
+
+
+def test_omnivoice_defaults(tmp_path):
+    cfg = load_config(argv=[], config_path=tmp_path / "missing.json", env={})
+    assert cfg.omnivoice_steps == 16
+    assert cfg.omnivoice_dtype == "float16"
+    assert cfg.omnivoice_model == "k2-fsa/OmniVoice"
+    assert cfg.omnivoice_install == {"packages": ["omnivoice==0.2.1"], "transformers": "transformers==5.25.1"}
+
+
+def test_shipped_config_json_matches_the_omnivoice_defaults():
+    cfg = load_config(argv=[], env={})
+    defaults = Config()
+    for name in ("omnivoice_model", "omnivoice_steps", "omnivoice_dtype", "omnivoice_install"):
+        assert getattr(cfg, name) == getattr(defaults, name), name
+
+
+def test_omnivoice_steps_from_cli_and_env_are_ints(tmp_path):
+    cli = load_config(argv=["--omnivoice-steps", "8"], config_path=tmp_path / "m.json", env={})
+    assert cli.omnivoice_steps == 8 and type(cli.omnivoice_steps) is int
+    env = load_config(argv=[], config_path=tmp_path / "m.json", env={"F5W_OMNIVOICE_STEPS": "32"})
+    assert env.omnivoice_steps == 32 and type(env.omnivoice_steps) is int
+
+
+def test_omnivoice_dtype_override(tmp_path):
+    cfg = load_config(argv=[], config_path=tmp_path / "m.json", env={"F5W_OMNIVOICE_DTYPE": "bfloat16"})
+    assert cfg.omnivoice_dtype == "bfloat16"
+
+
+def test_omnivoice_install_from_env_is_json(tmp_path):
+    raw = '{"packages": ["omnivoice==0.3.0"], "transformers": "transformers==5.30.0"}'
+    cfg = load_config(argv=[], config_path=tmp_path / "m.json", env={"F5W_OMNIVOICE_INSTALL": raw})
+    assert cfg.omnivoice_install == {"packages": ["omnivoice==0.3.0"], "transformers": "transformers==5.30.0"}
+
+
+def test_an_unparsable_omnivoice_steps_does_not_raise_at_load(tmp_path):
+    cfg = load_config(argv=["--omnivoice-steps", "abc"], config_path=tmp_path / "m.json", env={})
+    assert cfg.omnivoice_steps == "abc"
+    assert omnivoice_steps_reason(cfg).key == "config.omnivoice_steps_invalid"
+
+
+@pytest.mark.parametrize("value", [3, 65, "abc", 16.0, True, None])
+def test_omnivoice_steps_reason_refuses(value, _english):
+    reason = omnivoice_steps_reason(Config(omnivoice_steps=value))
+    assert reason == f"omnivoice_steps must be a whole number from 4 to 64, got '{value}'. Choose 8, 16 or 32."
+
+
+@pytest.mark.parametrize("value", [4, 16, 64])
+def test_omnivoice_steps_reason_accepts(value):
+    assert omnivoice_steps_reason(Config(omnivoice_steps=value)) is None

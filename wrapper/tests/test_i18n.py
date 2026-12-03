@@ -106,3 +106,15 @@ def test_speed_warning_is_localized(capsys):
     assert event["key"] == "engine.speed_ignored"
     assert "MOSS" in event["message"] and "ignorée" in event["message"]
     ndjson.reset_log_once()
+
+
+@pytest.mark.parametrize("key", ["config.omnivoice_steps_invalid", "omnivoice.no_ref_text"])
+def test_omnivoice_messages_exist_in_every_language(key):
+    assert set(i18n.MESSAGES[key]) == set(i18n.SUPPORTED)
+
+
+def test_omnivoice_steps_message_names_the_value_and_range():
+    i18n.set_language("de")
+    assert i18n.t("config.omnivoice_steps_invalid", value="abc", min=4, max=64) == (
+        "omnivoice_steps muss eine ganze Zahl von 4 bis 64 sein, erhalten: 'abc'. Wähle 8, 16 oder 32."
+    )

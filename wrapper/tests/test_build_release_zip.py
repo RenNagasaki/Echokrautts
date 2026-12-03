@@ -119,6 +119,25 @@ def test_gitignored_files_are_not_packaged(builder, tmp_path):
     assert "src/secret.log" not in files
 
 
+@pytest.mark.parametrize("venv", [".venv-qwen", ".venv-omnivoice", ".venv"])
+def test_an_untracked_group_venv_never_lands_in_the_zip(builder, tmp_path, venv):
+    """Uses the real wrapper/.gitignore: until 2026-12-03 it named only `.venv/`
+    and `.venv-test/`, so a release built next to a Qwen install shipped its venv."""
+    wrapper = tmp_path / "wrapper"
+    (wrapper / "src").mkdir(parents=True)
+    (wrapper / "src" / "keep.py").write_text("x = 1", encoding="utf-8")
+    site = wrapper / venv / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    (site / "torch.py").write_text("x = 1", encoding="utf-8")
+    (wrapper / venv / "pyvenv.cfg").write_text("home = x", encoding="utf-8")
+    shutil.copyfile(REPO_ROOT / "wrapper" / ".gitignore", wrapper / ".gitignore")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+    files = builder.collect_files(wrapper)
+    assert "src/keep.py" in files
+    assert [f for f in files if f.startswith(venv + "/")] == []
+
+
 def test_build_is_reproducible(builder, tmp_path):
     """Two builds of the same sources must be byte-identical.
 

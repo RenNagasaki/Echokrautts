@@ -362,6 +362,21 @@ class Config:
             "transformers": "transformers==5.15.1",
         }
     )
+    # --- OmniVoice (k2-fsa, diffusion over audio tokens; src/omnivoice_backend.py)
+    omnivoice_model: str = "k2-fsa/OmniVoice"
+    # Start option, valid 4..64 (omnivoice_steps_reason). Measured 2026-12-03: 8 and 16
+    # both 0 % WER at ~1.05 s / ~2.1 s per line, 32 doubles the time for no gain.
+    omnivoice_steps: int = 16
+    # bfloat16 measured the same WER and time at 16 steps but 0.75 GB more peak VRAM.
+    omnivoice_dtype: str = "float16"
+    # Own venv group: transformers 5.25 clashes with Qwen's exact 5.15 pin and with
+    # XTTS (<5). Spike 2026-12-03: resolves with the torch 2.7.0 pin, pip check clean.
+    omnivoice_install: dict = field(
+        default_factory=lambda: {
+            "packages": ["omnivoice==0.2.1"],
+            "transformers": "transformers==5.25.1",
+        }
+    )
     allowed_sample_ext: list[str] = field(
         default_factory=lambda: [".wav", ".flac", ".mp3"]
     )
@@ -428,6 +443,13 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         "pocket_threads",
     ):
         return int(raw)
+    if name == "omnivoice_steps":
+        # Kept raw when unparsable: omnivoice_steps_reason reports it later in
+        # the user's language instead of a generic crash at load.
+        try:
+            return int(raw)
+        except ValueError:
+            return raw
     if name in (
         "vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds", "qwen_temperature",
         "response_cache_minutes", "response_cache_max_mb",
@@ -449,11 +471,29 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
         raise ValueError(f"invalid bool for {name}: {raw!r}")
     if name == "allowed_sample_ext":
         return [s.strip() for s in raw.split(",") if s.strip()]
-    if name in ("languages", "rocm_windows", "moss_install", "moss_onnx_install", "qwen_models", "qwen_install", "pocket_languages", "pocket_install"):
+    if name in ("languages", "rocm_windows", "moss_install", "moss_onnx_install", "qwen_models", "qwen_install", "omnivoice_install", "pocket_languages", "pocket_install"):
         return json.loads(raw)
     if name in ("api_key", "hf_endpoint", "torch_index_override"):
         return None if raw == "" or raw.lower() == "null" else raw
     return raw
+
+
+OMNIVOICE_STEPS_MIN = 4
+OMNIVOICE_STEPS_MAX = 64
+
+
+def omnivoice_steps_reason(config: Config) -> Optional[str]:
+    """Why ``config.omnivoice_steps`` is unusable, localized; None when it is valid."""
+    value = config.omnivoice_steps
+    if isinstance(value, int) and not isinstance(value, bool) and (
+        OMNIVOICE_STEPS_MIN <= value <= OMNIVOICE_STEPS_MAX
+    ):
+        return None
+    from . import i18n
+
+    return i18n.t(
+        "config.omnivoice_steps_invalid", value=value, min=OMNIVOICE_STEPS_MIN, max=OMNIVOICE_STEPS_MAX
+    )
 
 
 def _field_names() -> list[str]:

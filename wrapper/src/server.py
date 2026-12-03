@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import engines, i18n, ndjson, wav
 from .config import Config, load_config
-from .engine import Engine, EngineFailed, QueueFull, Reference, TtsParams
+from .engine import Engine, EngineFailed, MissingRefText, QueueFull, Reference, TtsParams
 from .gpu_detect import detect_backend
 from .inline_ref import (
     INLINE_SAMPLE_RATE,
@@ -140,6 +140,10 @@ def _request_languages(config: Config) -> Optional[frozenset]:
         from .qwen_backend import QWEN_LANGUAGES
 
         return QWEN_LANGUAGES
+    if spec is not None and spec.group == engines.OMNIVOICE_GROUP:
+        from .omnivoice_backend import OMNIVOICE_LANGUAGES
+
+        return OMNIVOICE_LANGUAGES
     return None
 
 
@@ -392,12 +396,6 @@ def create_app(
         key = _cache_key(eng, req, reference, language)
         gen, how = (None, "") if req.no_cache else cache.lookup(key)
         if gen is None:
-            # Only a NEW generation takes a queue slot; joining one or a cache
-            # hit costs no worker.
-            try:
-                eng.admit()
-            except (QueueFull, EngineFailed) as exc:
-                raise HTTPException(status_code=503, detail=str(exc))
             params = TtsParams(
                 sample=req.sample or "",
                 text=req.text,
@@ -406,6 +404,19 @@ def create_app(
                 speed=req.speed,
                 nfe_step=req.nfe_step,
             )
+            if eng.requires_ref_text:
+                # Once the 200 has started a refusal is only a broken stream;
+                # stream() repeats the check from the transcript caches.
+                try:
+                    await eng.resolve_ref_text(params, reference)
+                except MissingRefText as exc:
+                    raise HTTPException(status_code=422, detail=str(exc))
+            # Only a NEW generation takes a queue slot; joining one or a cache
+            # hit costs no worker.
+            try:
+                eng.admit()
+            except (QueueFull, EngineFailed) as exc:
+                raise HTTPException(status_code=503, detail=str(exc))
             producer = jobs.create()
             gen, how = cache.start(
                 key, producer, eng.stream(producer, params, reference), no_cache=req.no_cache

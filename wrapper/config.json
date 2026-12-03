@@ -82,6 +82,13 @@
     "packages": ["faster-qwen3-tts==0.5.4"],
     "transformers": "transformers==5.15.1"
   },
+  "omnivoice_model": "k2-fsa/OmniVoice",
+  "omnivoice_steps": 16,
+  "omnivoice_dtype": "float16",
+  "omnivoice_install": {
+    "packages": ["omnivoice==0.2.1"],
+    "transformers": "transformers==5.25.1"
+  },
   "allowed_sample_ext": [".wav", ".flac", ".mp3"],
   "hf_endpoint": null,
   "torch_index_override": null,

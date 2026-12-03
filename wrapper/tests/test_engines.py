@@ -46,3 +46,51 @@ def test_registry_is_importable_without_torch():
     source = (SRC / "engines.py").read_text(encoding="utf-8")
     for heavy in ("import torch", "import transformers", "import numpy"):
         assert heavy not in source
+
+
+def test_omnivoice_spec():
+    spec = engines.spec_for("omnivoice")
+    assert (spec.name, spec.group, spec.model_module) == ("OmniVoice", "omnivoice", "src.omnivoice_backend")
+    assert spec.gpu_backends == ("cuda", "rocm", "rocm_win")
+    assert not spec.per_language
+    assert spec.model_variant == ()
+    assert engines.GROUPS == ("classic", "qwen", "omnivoice")
+
+
+def test_omnivoice_is_gpu_only():
+    spec = engines.spec_for("omnivoice")
+    assert engines.unsupported_device_reason(spec, "cuda") is None
+    for backend in ("cpu", "directml", "xpu"):
+        assert "OmniVoice" in engines.unsupported_device_reason(spec, backend)
+
+
+def _engines_json() -> dict:
+    import json
+
+    path = SRC.parent.parent / "engines.json"
+    if not path.is_file():
+        pytest.skip("engines.json is only present in a full checkout")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_engines_json_keeps_schema_version_1():
+    """The plugin drops any other version and falls back to its embedded copy."""
+    assert _engines_json()["version"] == 1
+
+
+def test_engines_json_lists_the_best_engine_first():
+    """Entry order is the plugin's dropdown order, best first."""
+    qualities = [e["quality"] for e in _engines_json()["engines"]]
+    assert qualities == sorted(qualities, reverse=True)
+
+
+def test_engines_json_omnivoice_entry():
+    entries = _engines_json()["engines"]
+    first = entries[0]
+    assert first["id"] == "omnivoice"
+    assert {k: first[k] for k in ("name", "quality", "hardware", "vramGb", "load", "minVersion")} == {
+        "name": "OmniVoice", "quality": 5, "hardware": "gpu", "vramGb": 4, "load": "high", "minVersion": "0.0.3.0",
+    }
+    assert "NVIDIA" in first["description"]
+    qwen_small = next(e for e in entries if e["id"] == "qwen-0.6b")
+    assert "Closest" not in qwen_small["description"]

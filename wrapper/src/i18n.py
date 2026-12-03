@@ -187,6 +187,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "fr": "{name} n'a pas de modèle pour la langue {code} (disponibles : {available}). Choisissez un autre moteur ou une autre langue.",
         "ja": "{name} には言語 {code} のモデルがありません（利用可能: {available}）。別のエンジンか言語を選んでください。",
     },
+    "config.omnivoice_steps_invalid": {
+        "en": "omnivoice_steps must be a whole number from {min} to {max}, got '{value}'. Choose 8, 16 or 32.",
+        "de": "omnivoice_steps muss eine ganze Zahl von {min} bis {max} sein, erhalten: '{value}'. Wähle 8, 16 oder 32.",
+        "fr": "omnivoice_steps doit être un nombre entier de {min} à {max}, reçu : '{value}'. Choisissez 8, 16 ou 32.",
+        "ja": "omnivoice_steps は {min} から {max} までの整数である必要があります（指定値: '{value}'）。8、16、32 のいずれかを選んでください。",
+    },
     # ------------------------------------------------------- bootstrap steps
     "step.uv_present": {
         "en": "uv present", "de": "uv vorhanden", "fr": "uv présent", "ja": "uv は導入済み",
@@ -358,6 +364,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "de": "Qwen: Referenz ohne Transkript — nutze nur das Sprecher-Embedding (klingt weniger nach der Referenz)",
         "fr": "Qwen : référence sans transcription — seul l'embedding du locuteur est utilisé (ressemble moins à la référence)",
         "ja": "Qwen: 文字起こしのないリファレンス — 話者埋め込みのみを使用します（リファレンスに似にくくなります）",
+    },
+    "omnivoice.no_ref_text": {
+        "en": "OmniVoice needs the transcript of the reference voice, but this sample has none. Add a .txt file next to it, send ref_text, or enable asr_for_missing_ref_text.",
+        "de": "OmniVoice braucht das Transkript der Referenzstimme, diese Probe hat keins. Lege eine .txt-Datei daneben, sende ref_text oder aktiviere asr_for_missing_ref_text.",
+        "fr": "OmniVoice a besoin de la transcription de la voix de référence, mais cet échantillon n'en a pas. Ajoutez un fichier .txt à côté, envoyez ref_text ou activez asr_for_missing_ref_text.",
+        "ja": "OmniVoice にはリファレンス音声の文字起こしが必要ですが、このサンプルにはありません。隣に .txt ファイルを置くか、ref_text を送るか、asr_for_missing_ref_text を有効にしてください。",
     },
     "pocket.decode_steps_raised": {
         "en": "Pocket 6 layers: decode_steps 1 is not supported, using 4",

@@ -1,4 +1,4 @@
-# Engines F5 / XTTS / Qwen / Pocket
+# Engines F5 / XTTS / Qwen / Pocket / OmniVoice
 Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
 
 ## Module
@@ -142,3 +142,27 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
   (its `infer()` returns a whole clip). The HTTP contract is unchanged — just smaller, more frequent
   PCM parts. **Live-verified (2026-07-01):** a 9 s German clip streamed as 10 chunks with
   first-audio at ~2.4 s vs ~5.9 s total.
+
+## OmniVoice (`src/omnivoice_backend.py`, 2026-12-03, Plan `2026-12-03-omnivoice-engine`)
+- k2-fsa OmniVoice (pip `omnivoice==0.2.1`, HF `k2-fsa/OmniVoice`, ~3,3 GB inkl. Higgs-Audio-v2-
+  Tokenizer): maskierte diskrete Diffusion über eine Leinwand fester Länge → **kein Streaming** in
+  einer Äußerung (`supports_streaming = False`); eine Zeile = EIN `generate` (`max_chars_per_chunk
+  = 1000`), über ~30 s Audio stückelt die Bibliothek selbst. 24 kHz.
+- **Schrittzahl = Startoption** `--omnivoice-steps` / `F5W_OMNIVOICE_STEPS` (Default 16, erlaubt
+  4..64, Echokraut bietet 8/16/32 als Radiobuttons). `/health` meldet `omnivoice_steps`. Das
+  `nfe_step` der Anfrage wird ignoriert. Gemessen auf einer RTX 5090 bei laufendem Spiel (GPU 98 %),
+  7 deutsche Spielstimmen, ganze Zeile: 32 → erster Ton 4,3 s, WER 0,8 %, ECAPA 0,832; 16 → 2,2 s,
+  0,9 %, 0,831; 8 → 1,2 s, 2,7 %, 0,811. Kosten je Aufruf ≈ Schritte × 0,12 s, fast unabhängig von
+  der Textlänge. **Satzweise erzeugen wurde verworfen:** erster Ton nur 0,2–0,6 s früher, aber
+  doppelte GPU-Zeit je Zeile; Batch und „Kette“ (Referenz + Vorsatz) brachten messbar nichts.
+- **Transkript muss exakt zur Referenz passen:** ein Text, der nur einen Teil des Clips abdeckt,
+  gab WER ~49 % (Qwen toleriert das, OmniVoice nicht). Leeres Transkript → der Server prüft vor
+  `admit()` (`Engine.resolve_ref_text`, Worker mit `requires_ref_text`) und antwortet 422
+  `omnivoice.no_ref_text`, statt den Worker (3,3 GB) neu zu bauen. Mit `ref_text=None` würde die Bibliothek ein eigenes Whisper laden.
+- **Kaltstart:** erster `create_voice_clone_prompt` UND erstes `generate` je ~16 s → `_prime` macht
+  beides (Rausch-Prompt + 8-Schritt-Erzeugung). Eine **stumme** Referenz lehnt die Bibliothek ab
+  („empty after silence removal“) → `self_test` nutzt Rauschen, nicht `selftest.run`.
+- fp16 (bf16 gleich gut, 0,8 GB mehr VRAM); Spitze ~3,6 GB, + 1,5 GB wenn Whisper für fehlende
+  Sidecars läuft. `import omnivoice` gibt vier pydub-`SyntaxWarning`s → beim Import unterdrückt.
+- Lizenzen: Code Apache-2.0, Gewichte „CC-BY-NC“ (ohne Version), Audio-Tokenizer Boson Higgs Audio 2
+  Community License (Llama-3-basiert, Namensnennung + 100.000-Nutzer-Grenze) → `THIRD_PARTY_LICENSES.md`.

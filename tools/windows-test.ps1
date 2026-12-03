@@ -12,7 +12,7 @@
   Windows PowerShell 5.1 compatible.
 #>
 param(
-    [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss", "pocket", "qwen-0.6b", "qwen-1.7b")] [string] $Backend,
+    [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss", "pocket", "qwen-0.6b", "qwen-1.7b", "omnivoice")] [string] $Backend,
     [int]    $Port           = 8765,
     [int]    $ReadyMinutes   = 120,
     [string] $ExpectBackend  = "",   # detection.json "backend", e.g. "cuda"; empty = don't check
@@ -108,6 +108,10 @@ try {
         Fail "/health device is '$($health.device)', expected '$ExpectDevice'"
     }
     if ($health.tts_backend -ne $Backend) { Fail "/health tts_backend is '$($health.tts_backend)', expected '$Backend'" }
+    if ($Backend -eq "omnivoice") {
+        $steps = if ($Extra -match '--omnivoice-steps\s+(\d+)') { [int]$Matches[1] } else { 16 }
+        if ($health.omnivoice_steps -ne $steps) { Fail "/health omnivoice_steps is '$($health.omnivoice_steps)', expected $steps" }
+    }
 
     Step "GET /samples"
     $samples = (Invoke-RestMethod -Uri "$base/samples" -TimeoutSec 30).samples
@@ -117,7 +121,9 @@ try {
         # samples/ is read live per request, so the running server sees it without a restart.
         Step "samples/ empty -> python -m src.voicepack (as the plugin would provide voices)"
         Push-Location $wrapper
-        try { & (Join-Path $wrapper ".venv\Scripts\python.exe") -m src.voicepack } finally { Pop-Location }
+        # Each engine group has its own venv (.venv, .venv-qwen, .venv-omnivoice); only the active one exists.
+        $venv = switch -Wildcard ($Backend) { "qwen-*" { ".venv-qwen" } "omnivoice" { ".venv-omnivoice" } default { ".venv" } }
+        try { & (Join-Path $wrapper "$venv\Scripts\python.exe") -m src.voicepack } finally { Pop-Location }
         $samples = (Invoke-RestMethod -Uri "$base/samples" -TimeoutSec 30).samples
     }
     if (-not $samples -or $samples.Count -eq 0) { Fail "no samples, even after fetching the voice pack" }

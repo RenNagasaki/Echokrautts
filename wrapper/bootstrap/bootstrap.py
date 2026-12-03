@@ -35,7 +35,7 @@ WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
 from src import engines, gpu_detect, i18n, instance, ndjson, procutil  # noqa: E402
-from src.config import load_config  # noqa: E402
+from src.config import load_config, omnivoice_steps_reason  # noqa: E402
 
 TOTAL_STEPS = 6
 STATE_DIR = WRAPPER_ROOT / ".state"
@@ -601,10 +601,21 @@ def _install_qwen(config, py: str, index: int, step: str) -> None:
     # faster-qwen3-tts (CUDA graphs) with ITS transformers pin in the same
     # resolution — the group's reason to exist: >= 5.15.1 (qwen-tts-hf), and 5.22
     # breaks the tokenizer encoder, hence exact.
-    spec = config.qwen_install or {}
+    _install_group_packages(config, engines.QWEN_GROUP, py, index, step)
+
+
+def _install_omnivoice(config, py: str, index: int, step: str) -> None:
+    # omnivoice with its exact transformers 5 pin in one resolution (spike
+    # 2026-12-03); the torch re-pin of step_deps follows as for every engine.
+    _install_group_packages(config, engines.OMNIVOICE_GROUP, py, index, step)
+
+
+def _install_group_packages(config, group: str, py: str, index: int, step: str) -> None:
+    """One ``uv pip install`` of the group's packages plus its transformers pin."""
+    spec = _group_install(config, group) or {}
     _run_uv(
         ["pip", "install", "--python", py,
-         *[str(p) for p in spec.get("packages") or []], _group_transformers(config, engines.QWEN_GROUP)],
+         *[str(p) for p in spec.get("packages") or []], _group_transformers(config, group)],
         index, step,
     )
 
@@ -620,11 +631,26 @@ def _install_pocket(config, py: str, index: int, step: str) -> None:
     )
 
 
+_GROUP_INSTALL_FIELDS = {
+    engines.QWEN_GROUP: "qwen_install",
+    engines.OMNIVOICE_GROUP: "omnivoice_install",
+}
+"""Groups with their own install spec (``packages`` + exact ``transformers``);
+every other group is classic and carries ``config.transformers_constraint``."""
+
+
+def _group_install(config, group: str) -> dict | None:
+    """The install spec of ``group``, or None for the classic group."""
+    field_name = _GROUP_INSTALL_FIELDS.get(group)
+    return (getattr(config, field_name) or {}) if field_name else None
+
+
 def _group_transformers(config, group: str) -> str:
     """The transformers requirement every install into ``group`` carries."""
-    if group == engines.QWEN_GROUP:
-        return str(config.qwen_install["transformers"])
-    return config.transformers_constraint
+    spec = _group_install(config, group)
+    if spec is None:
+        return config.transformers_constraint
+    return str(spec["transformers"])
 
 
 def step_deps(config, det: gpu_detect.Detection) -> None:
@@ -641,6 +667,8 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     # GPU would be gigabytes for an engine that cannot run there.
     # The same for a language the engine has no model for (Pocket: no Japanese).
     reason = engines.unsupported_device_reason(spec, det.backend) or engines.unsupported_language_reason(spec, config)
+    if not reason and spec.group == engines.OMNIVOICE_GROUP:
+        reason = omnivoice_steps_reason(config)
     if reason:
         raise FatalError(reason)
     group = spec.group
@@ -812,9 +840,9 @@ def _verify_moss_onnx(py: str, config) -> None:
 def _verify_foundation(py: str, config, torch_version: str, group: str = engines.CLASSIC_GROUP) -> None:
     """The group-wide assertions: pinned torch without torchcodec, and the
     group's transformers — classic: still below 5 (XTTS's ``isin_mps_friendly``
-    is the canary); qwen: exactly the pinned 5.x."""
+    is the canary); qwen and omnivoice: exactly their pinned 5.x."""
     _verify_torch(py, config, expected_version=torch_version)
-    if group == engines.QWEN_GROUP:
+    if _group_install(config, group) is not None:
         _verify_transformers_version(py, _group_transformers(config, group))
     else:
         _verify_transformers(py)
@@ -865,6 +893,14 @@ def _verify_xtts(py: str, config) -> None:
 def _verify_qwen(py: str, config) -> None:
     """Assert faster-qwen3-tts imports (it pulls qwen-tts-hf + transformers 5)."""
     _verify_import(py, "qwen", "from faster_qwen3_tts import FasterQwen3TTS")
+
+
+def _verify_omnivoice(py: str, config) -> None:
+    """Assert omnivoice imports the way the worker loads it (hub kernels off)."""
+    _verify_import(
+        py, "omnivoice",
+        'import os; os.environ["USE_HUB_KERNELS"]="0"; from omnivoice import OmniVoice',
+    )
 
 
 def _verify_pocket(py: str, config) -> None:
@@ -955,11 +991,13 @@ ENGINE_INSTALLERS = {
     "f5": _install_f5, "xtts": _install_xtts, "moss": _install_moss,
     "pocket": _install_pocket,
     "qwen-0.6b": _install_qwen, "qwen-1.7b": _install_qwen,
+    "omnivoice": _install_omnivoice,
 }
 ENGINE_VERIFIERS = {
     "f5": _verify_f5, "xtts": _verify_xtts, "moss": _verify_moss_all,
     "pocket": _verify_pocket,
     "qwen-0.6b": _verify_qwen, "qwen-1.7b": _verify_qwen,
+    "omnivoice": _verify_omnivoice,
 }
 
 
@@ -1105,6 +1143,11 @@ def _server_env(config) -> dict:
     # Accept the CPML non-interactively and keep XTTS weights under models/.
     env["COQUI_TOS_AGREED"] = "1"
     env["TTS_HOME"] = str(config.models_path)
+    spec = engines.ENGINES.get(config.tts_backend)
+    if spec is not None and spec.group == engines.OMNIVOICE_GROUP:
+        # transformers 5 would otherwise load the liger hub kernels, which need
+        # triton (absent on Windows).
+        env["USE_HUB_KERNELS"] = "0"
     return env
 
 

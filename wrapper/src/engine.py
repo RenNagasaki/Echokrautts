@@ -56,6 +56,14 @@ class EngineFailed(Exception):
     """The engine hit a fatal device error and is about to exit (HTTP 503)."""
 
 
+class MissingRefText(Exception):
+    """The workers need a reference transcript and none could be resolved (HTTP 422).
+
+    Raised before a worker is taken: inside a worker the same refusal would be an
+    :class:`InferenceError`, and that rebuilds the worker (OmniVoice: a 3.3 GB reload).
+    """
+
+
 # Exit code after a fatal device error: EX_TEMPFAIL ("temporary failure, retry").
 # The host (EchokrautLocalInstaller) restarts the wrapper on exactly this code;
 # keep both sides in sync (installer Constants.ECHOKRAUTTS_EXIT_RESTART_REQUIRED).
@@ -298,6 +306,14 @@ def _default_factory(config: Config) -> WorkerFactory:
 
         return make_xtts
 
+    if engines.spec_for(config.tts_backend).group == engines.OMNIVOICE_GROUP:
+        def make_omnivoice(worker_id: int, device: str) -> WorkerProtocol:
+            from .omnivoice_backend import OmniVoiceWorker  # lazy: omnivoice / transformers 5
+
+            return OmniVoiceWorker(config, device)
+
+        return make_omnivoice
+
     if engines.spec_for(config.tts_backend).group == engines.QWEN_GROUP:
         def make_qwen(worker_id: int, device: str) -> WorkerProtocol:
             from .qwen_backend import QwenWorker  # lazy: faster-qwen3-tts / transformers 5
@@ -458,6 +474,11 @@ class Engine:
         )
 
     @property
+    def requires_ref_text(self) -> bool:
+        """True when any worker refuses to clone without a reference transcript (OmniVoice)."""
+        return any(getattr(w, "requires_ref_text", False) for w in self._workers)
+
+    @property
     def inline_ref_max_seconds(self) -> float:
         """Longest inline reference ``/tts`` accepts: the backend's own limit when it declares one.
 
@@ -614,6 +635,11 @@ class Engine:
             # Plan game-voice-reference §11.3: voice-actor change detection.
             "speaker_embedding": self.speaker_encoder is not None,
             "speaker_encoder": self.speaker_encoder,
+            **(
+                {"omnivoice_steps": int(self._config.omnivoice_steps)}
+                if self._config.tts_backend == "omnivoice"
+                else {}
+            ),
         }
 
     # ----------------------------------------------------------------- ASR
@@ -682,38 +708,36 @@ class Engine:
         for it, because that path writes ``.txt`` files next to the audio.
         """
         assert self._loop is not None
-        if isinstance(reference, InlineReference):
-            ref_text: Optional[str] = reference.text
-            ref_label = reference.label
-        else:
-            ref_text = await self._loop.run_in_executor(
-                None, self.samples.resolve_ref_text, reference, params.ref_text
-            )
-            ref_label = reference.name
-
-        chunks = chunk_text(params.text, self._chunk_limit())
-        self._jobs.set_total(job, len(chunks))
-
-        ndjson.log(
-            f"tts request start: job={job.job_id} sample={params.sample} "
-            f"file={ref_label} lang={params.language} "
-            f"chars={len(params.text)} chunks={len(chunks)}"
-        )
-        # Wall clock for the whole synthesis + total PCM emitted, so we can report
-        # generation time, audio length, and the real-time factor (efficiency) at
-        # the end of a completed request.
-        started = time.monotonic()
-        total_bytes = 0
-        # Time of the FIRST yielded PCM and the number of parts emitted. This is
-        # the streaming metric: with token streaming (XTTS) audio starts flowing
-        # long before the request finishes, so a `first` far below `generated`
-        # proves the wrapper streams — and pins a late playback on the consumer
-        # instead. Without it the only observable is the end of the request.
-        first_audio: Optional[float] = None
-        parts = 0
-
+        ref_label = reference.label if isinstance(reference, InlineReference) else reference.name
         worker: Optional[WorkerProtocol] = None
         try:
+            try:
+                ref_text = await self.resolve_ref_text(params, reference)
+            except MissingRefText as exc:
+                self._jobs.finish(job, ERROR, str(exc))
+                raise
+
+            chunks = chunk_text(params.text, self._chunk_limit())
+            self._jobs.set_total(job, len(chunks))
+
+            ndjson.log(
+                f"tts request start: job={job.job_id} sample={params.sample} "
+                f"file={ref_label} lang={params.language} "
+                f"chars={len(params.text)} chunks={len(chunks)}"
+            )
+            # Wall clock for the whole synthesis + total PCM emitted, so we can report
+            # generation time, audio length, and the real-time factor (efficiency) at
+            # the end of a completed request.
+            started = time.monotonic()
+            total_bytes = 0
+            # Time of the FIRST yielded PCM and the number of parts emitted. This is
+            # the streaming metric: with token streaming (XTTS) audio starts flowing
+            # long before the request finishes, so a `first` far below `generated`
+            # proves the wrapper streams — and pins a late playback on the consumer
+            # instead. Without it the only observable is the end of the request.
+            first_audio: Optional[float] = None
+            parts = 0
+
             worker = await self._free.get()  # waits if all workers busy
             self._jobs.mark_running(job, id(worker))
 
@@ -766,6 +790,21 @@ class Engine:
             if worker is not None:
                 self._free.put_nowait(worker)
             self._pending -= 1
+
+    async def resolve_ref_text(self, params: TtsParams, reference: Reference) -> Optional[str]:
+        """The reference transcript for a request; :class:`MissingRefText` when the
+        workers require one and none resolves. An inline reference brings its own
+        text; a sample goes through the sample service (sidecar, request, ASR)."""
+        assert self._loop is not None
+        if isinstance(reference, InlineReference):
+            ref_text: Optional[str] = reference.text
+        else:
+            ref_text = await self._loop.run_in_executor(
+                None, self.samples.resolve_ref_text, reference, params.ref_text
+            )
+        if self.requires_ref_text and not (ref_text or "").strip():
+            raise MissingRefText(i18n.t("omnivoice.no_ref_text"))
+        return ref_text
 
     def _log_timing(
         self,

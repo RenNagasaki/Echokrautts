@@ -11,7 +11,7 @@
 # Local install state — must never leak into an image (a host venv with
 # Windows paths, multi-GB weights, private voice samples).
 wrapper/.venv
-wrapper/.venv-test
+wrapper/.venv-*
 wrapper/.uv
 wrapper/.state
 wrapper/models

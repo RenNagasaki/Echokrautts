@@ -2,7 +2,7 @@
 .uv/
 uv.lock
 .venv/
-.venv-test/
+.venv-*/
 .state/
 models/
 __pycache__/

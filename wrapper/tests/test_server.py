@@ -395,3 +395,83 @@ def test_shutdown_reaches_the_servers_sigint_handler_and_stays_in_process():
     finally:
         signal.signal(signal.SIGINT, previous)
     assert received == [signal.SIGINT]
+
+
+# ---------------------------------------------------------------------------
+# OmniVoice: multilingual in one model, needs the reference transcript
+# ---------------------------------------------------------------------------
+
+def _omnivoice_engine(config):
+    from conftest import FakeWorker, cpu_detection
+    from src.engine import Engine
+    from src.jobs import JobRegistry
+
+    class OmniLikeWorker(FakeWorker):
+        requires_ref_text = True
+        max_chars_per_chunk = 1000
+
+    built = []
+
+    def factory(i, d):
+        built.append(OmniLikeWorker())
+        return built[-1]
+
+    config.tts_backend = "omnivoice"
+    engine = Engine(
+        config, cpu_detection(), JobRegistry(),
+        worker_factory=factory, asr=lambda a, s, l: "x", on_fatal=lambda: None,
+    )
+    return engine, built
+
+
+@pytest.mark.parametrize("fmt", ["pcm", "wav"])
+def test_omnivoice_without_a_transcript_is_a_422_and_no_rebuild(config, fmt):
+    from src import i18n
+
+    config.asr_for_missing_ref_text = False
+    engine, built = _omnivoice_engine(config)
+    with TestClient(create_app(config=config, engine=engine)) as c:
+        r = c.post("/tts", json={"sample": "anna_de.wav", "text": "Hallo.", "format": fmt})
+        expected = str(i18n.t("omnivoice.no_ref_text"))
+        health = c.get("/health").json()
+    assert r.status_code == 422
+    assert r.json()["detail"] == expected
+    assert len(built) == 1
+    assert built[0].infer_calls == 0
+    assert health["queue"] == 0
+    assert engine._pending == 0
+
+
+def test_omnivoice_with_a_request_transcript_speaks(config):
+    config.asr_for_missing_ref_text = False
+    engine, built = _omnivoice_engine(config)
+    with TestClient(create_app(config=config, engine=engine)) as c:
+        r = c.post("/tts", json={"sample": "anna_de.wav", "text": "Hallo.", "ref_text": "Das ist meine Stimme."})
+    assert r.status_code == 200
+    assert built[0].refs[0][1] == "Das ist meine Stimme."
+
+
+def test_omnivoice_rejects_a_language_outside_its_list(config):
+    engine, _ = _omnivoice_engine(config)
+    with TestClient(create_app(config=config, engine=engine)) as c:
+        bad = c.post("/tts", json={"sample": "anna_de.wav", "text": "Hi.", "ref_text": "x", "language": "nl"})
+        good = c.post("/tts", json={"sample": "anna_de.wav", "text": "Hi.", "ref_text": "x", "language": "ja"})
+    assert bad.status_code == 400
+    assert "OmniVoice" in bad.json()["detail"]
+    assert good.status_code == 200
+
+
+def test_languages_open_for_omnivoice(config):
+    engine, _ = _omnivoice_engine(config)
+    with TestClient(create_app(config=config, engine=engine)) as c:
+        body = c.get("/languages").json()
+    assert body["locked"] is False
+    assert body["options"] == ["de", "en", "es", "fr", "it", "ja", "ko", "pt", "ru", "zh"]
+
+
+def test_health_reports_omnivoice_steps_only_for_omnivoice(config, client):
+    assert "omnivoice_steps" not in client.get("/health").json()
+    config.omnivoice_steps = 32
+    engine, _ = _omnivoice_engine(config)
+    with TestClient(create_app(config=config, engine=engine)) as c:
+        assert c.get("/health").json()["omnivoice_steps"] == 32

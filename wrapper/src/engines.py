@@ -56,10 +56,12 @@ CLASSIC_GROUP = "classic"
 """f5 + xtts + moss: transformers >=4.57,<5 (coqui needs <5), the historical ``.venv``."""
 QWEN_GROUP = "qwen"
 """Qwen3-TTS: faster-qwen3-tts needs transformers 5 → its own ``.venv-qwen``."""
+OMNIVOICE_GROUP = "omnivoice"
+"""OmniVoice: its own transformers 5 pin → its own ``.venv-omnivoice``."""
 
 # CUDA graphs need a CUDA device. ROCm reports itself as one; whether the graphs
 # capture under HIP is untested — allowed as experimental (user, 2026-11-13).
-_QWEN_GPUS = ("cuda", "rocm", "rocm_win")
+_CUDA_GPUS = ("cuda", "rocm", "rocm_win")
 
 ENGINES: dict[str, EngineSpec] = {
     spec.id: spec
@@ -74,8 +76,9 @@ ENGINES: dict[str, EngineSpec] = {
         # (no transformers needed, hub/tokenizers/numpy ranges agree).
         EngineSpec("pocket", "Pocket TTS", CLASSIC_GROUP, "src.pocket_backend", per_language=True,
                    model_variant=("pocket_layers", "pocket_revision"), language_tables="pocket_languages"),
-        EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
-        EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_QWEN_GPUS),
+        EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_CUDA_GPUS),
+        EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_CUDA_GPUS),
+        EngineSpec("omnivoice", "OmniVoice", OMNIVOICE_GROUP, "src.omnivoice_backend", gpu_backends=_CUDA_GPUS),
     )
 }
 

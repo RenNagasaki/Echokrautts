@@ -20,7 +20,7 @@ longer exists.)
 ## One-Click-Starter (Repo-Root)
 - **Pro Backend ein Starter-Paar** im Repo-Root, manuelle 1-Klick-Launcher: `start-f5tts.bat`/
   `start-f5tts.sh` (F5-TTS), `start-xtts.bat`/`start-xtts.sh` (XTTS-v2) und `start-moss.bat`/
-  `start-moss.sh` (MOSS-TTS-Nano), `start-pocket.*` (Pocket TTS), `start-qwen-0.6b.*` / `start-qwen-1.7b.*` (Qwen3-TTS). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
+  `start-moss.sh` (MOSS-TTS-Nano), `start-pocket.*` (Pocket TTS), `start-qwen-0.6b.*` / `start-qwen-1.7b.*` (Qwen3-TTS), `start-omnivoice.*` (OmniVoice; `--omnivoice-steps 8|16|32` anhängbar). Der einzige Unterschied ist das durchgereichte `--tts-backend f5`
   bzw. `xtts` bzw. `moss` — der Bootstrap installiert seit 2026-11-12 NUR diese Engine (F5: nur die aktive Sprache) und lädt bei
   einem Wechsel nach (Umschalten = Neustart). Sie rufen die jeweiligen `wrapper/bootstrap/install_*`-
   Starter mit `--start --tts-backend <…>` auf (uv holen → installieren → servieren) und reichen
@@ -37,7 +37,7 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 |---|---|
 | Wrapper-Kern: config, engines.py, models, hfcache, ndjson, progress, samples, gpu_detect, engine, jobs, i18n (Nutzertexte) | `wrapper/src/CLAUDE.md` |
 | HTTP-Schicht: server, Web-UI, ratelimit, wav, inline_ref, asr | `docs/claude/http-api.md` |
-| Engines F5/XTTS/Qwen/Pocket, Custom-Modell, Sprachen | `docs/claude/engines.md` |
+| Engines F5/XTTS/Qwen/Pocket/OmniVoice, Custom-Modell, Sprachen | `docs/claude/engines.md` |
 | MOSS (PyTorch + ONNX, Streaming, Knistern, Sprache der Referenz) | `docs/claude/moss.md` |
 | Bootstrap: Installation, Lazy-Install, venv-Gruppen, Marker, Instanz-Lock, Download-Fortschritt | `wrapper/bootstrap/CLAUDE.md` |
 | Docker-Image + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
@@ -121,6 +121,7 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
 {
   "version": 1,                       // Schema-Version; ändert sich nur, wenn Felder dazukommen
   "engines": [
+    { "id": "omnivoice", "name": "OmniVoice", "description": "…", "minVersion": "0.0.3.0" },
     { "id": "xtts", "name": "XTTS", "minVersion": "0.0.0.1" },
     { "id": "f5",   "name": "F5",   "minVersion": "0.0.0.1" },
     { "id": "moss", "name": "MOSS", "minVersion": "0.0.1.0" },
@@ -134,9 +135,10 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
 - **Bewertungsfelder (optional, 2026-11-13):** `quality` 1–5 (relativ zu den anderen), `hardware`
   `gpu`/`cpu`, `vramGb`, `cores`, `load` `low`/`medium`/`high` → das Plugin zeigt
   „Qwen 1.7B (Quality 5/5, GPU ~5 GB, high load)“ direkt im Dropdown. **Reihenfolge der Einträge =
-  Dropdown-Reihenfolge, beste zuerst** (Plugin-Test prüft das). Noten (User abgenickt): Qwen 1.7B 5,
+  Dropdown-Reihenfolge, beste zuerst** (Plugin-Test prüft das). Noten (User abgenickt): OmniVoice 5 (2026-12-03, ganz oben), Qwen 1.7B 5,
   Qwen 0.6B 4, XTTS 4, F5 3 (deutsch nie gemessen), Pocket 3, MOSS 1 — Grundlage WER/ECAPA mit 7
-  deutschen FFXIV-Referenzen (Qwen 0,4 %/0,73, XTTS 4,1 %/0,66, Pocket-24 1,7 %/0,60, MOSS 9,3 %/0,61).
+  deutschen FFXIV-Referenzen (Qwen 0,4 %/0,73, XTTS 4,1 %/0,66, Pocket-24 1,7 %/0,60, MOSS 9,3 %/0,61;
+  OmniVoice 32 Schritte 0,4 %/0,80 im selben Lauf, Details `docs/claude/engines.md` › OmniVoice).
 - **Im Wrapper liest sie NIEMAND.** Sie ist ein reines Veröffentlichungs-Artefakt für das Plugin und
   liegt deshalb im Repo-Root, nicht unter `wrapper/`. Sie ist auch **nicht Teil des Release-Archivs**
   (`build-release-zip.py` packt nur `wrapper/`) — das Plugin holt sie über `raw.githubusercontent`.
@@ -168,6 +170,11 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   Plugin-Nutzer unsichtbar.
 
 ## Key decisions & gotchas (learned, non-obvious)
+- **OmniVoice (2026-12-03): eine Engine `omnivoice`, Schrittzahl als Startoption** `--omnivoice-steps`
+  (Default 16, 4..64; Echokraut bietet 8/16/32). Jede Zeile ist EIN `generate`, nicht satzweise: das
+  sparte unter Spiellast nur 0,2–0,6 s bis zum ersten Ton, kostete aber doppelte GPU-Zeit. Das
+  Referenz-Transkript muss exakt zum Clip passen (sonst WER ~49 %), fehlt es → 422. Unter Windows
+  braucht die Gruppe `USE_HUB_KERNELS=0`. Details: `docs/claude/engines.md` › OmniVoice.
 - **torch pinned to 2.7.0 (configurable `torch_version`/`torchaudio_version`).** Newer torchaudio
   routes `torchaudio.load` through **torchcodec → needs system FFmpeg**. 2.7.x uses the bundled
   **soundfile** backend → no external binaries. f5-tts *declares* torchcodec but only calls
@@ -194,7 +201,7 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   legit 400 "error parsing the body" — send a UTF-8 JSON file with `--data-binary @file` to test.
 
 ## Git
-- Branch: `feature/f5-tts-wrapper`. `.gitignore` excludes `.venv/.venv-test/.uv/.state/models/samples
+- Branch: `feature/f5-tts-wrapper`. `.gitignore` excludes `.venv/.venv-*/.uv/.state/models/samples
   contents/__pycache__/.pytest_cache`. Only 26 source/test/config files are tracked.
 - Global rules still apply: no AI attribution in commits; ask before commit. **`CLAUDE.md` IST hier
   committbar** (globale Regel seit 2026-07-19 umgekehrt, Ausnahme sind nur Repos unter `Restricted/`);

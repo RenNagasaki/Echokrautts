@@ -4,12 +4,13 @@ import re
 import numpy as np
 import pytest
 
-from conftest import FakeWorker, make_engine
+from conftest import FakeWorker, cpu_detection, make_engine
 from src.config import Config
 from src.engine import (
     KNOWN_BACKENDS,
     Engine,
     InferenceError,
+    MissingRefText,
     QueueFull,
     TtsParams,
     _default_factory,
@@ -565,3 +566,148 @@ async def test_run_to_completion_survives_repeated_cancels():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert finished.is_set()
+
+
+# ---------------------------------------------------------------------------
+# OmniVoice: factory, health field, one chunk per line, transcript pre-check.
+
+
+def test_default_factory_builds_the_omnivoice_worker(monkeypatch):
+    import sys
+    import types
+
+    made = {}
+
+    class FakeOmniVoice:
+        def __init__(self, config, device):
+            made["steps"] = config.omnivoice_steps
+            made["device"] = device
+
+    fake = types.ModuleType("src.omnivoice_backend")
+    fake.OmniVoiceWorker = FakeOmniVoice
+    monkeypatch.setitem(sys.modules, "src.omnivoice_backend", fake)
+    worker = _default_factory(Config(tts_backend="omnivoice", omnivoice_steps=8))(0, "cuda")
+    assert isinstance(worker, FakeOmniVoice)
+    assert made == {"steps": 8, "device": "cuda"}
+
+
+def test_health_reports_omnivoice_steps_for_omnivoice_only():
+    assert _engine_on(Config(tts_backend="omnivoice", omnivoice_steps=8), "cuda").health()["omnivoice_steps"] == 8
+    assert _engine_on(Config(tts_backend="omnivoice"), "cuda").health()["omnivoice_steps"] == 16
+    for backend in ("qwen-1.7b", "f5", "xtts"):
+        assert "omnivoice_steps" not in _engine_on(Config(tts_backend=backend), "cuda").health()
+
+
+class _TextRecordingWorker(FakeWorker):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.texts: list[str] = []
+
+    def infer(self, ref_file, ref_text, gen_text, nfe_step, speed, language=None):
+        self.texts.append(gen_text)
+        return super().infer(ref_file, ref_text, gen_text, nfe_step, speed, language)
+
+
+class _OmniLikeWorker(_TextRecordingWorker):
+    requires_ref_text = True
+    max_chars_per_chunk = 1000
+
+
+def _counting_engine(config, worker_cls, transcript="fake reference transcript"):
+    built = []
+
+    class Worker(worker_cls):
+        def transcribe(self, audio_path):
+            return transcript
+
+    def factory(i, d):
+        worker = Worker()
+        built.append(worker)
+        return worker
+
+    engine = Engine(
+        config, cpu_detection(), JobRegistry(),
+        worker_factory=factory, asr=lambda a, s, l: "x", on_fatal=lambda: None,
+    )
+    return engine, built
+
+
+async def _run(engine, params):
+    job = engine._jobs.create()
+    engine.admit()
+    _ = [c async for c in engine.stream(job, params, engine.samples.resolve_path("anna_de.wav"))]
+    return job
+
+
+LONG_SENTENCE = "Das ist ein ganz gewöhnlicher Satz aus einer langen Quest-Zeile. "
+
+
+@pytest.mark.asyncio
+async def test_a_900_character_line_is_one_chunk_under_a_1000_character_limit(config):
+    text = (LONG_SENTENCE * 14)[:899].rstrip() + "."
+    assert len(text) == 900
+    engine, built = _counting_engine(config, _OmniLikeWorker)
+    await engine.start()
+
+    job = await _run(engine, TtsParams(sample="anna_de.wav", text=text, ref_text="Hallo."))
+
+    assert built[0].texts == [text]
+    assert job.sentences_total == 1
+    assert job.state == DONE
+
+
+@pytest.mark.asyncio
+async def test_without_a_declared_limit_the_same_line_is_split(config):
+    text = (LONG_SENTENCE * 14).strip()
+    engine, built = _counting_engine(config, _TextRecordingWorker)
+    await engine.start()
+
+    await _run(engine, TtsParams(sample="anna_de.wav", text=text))
+
+    assert len(built[0].texts) > 1
+    assert all(len(t) <= config.max_chars_per_chunk for t in built[0].texts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asr_on, transcript", [(False, "unused"), (True, "   ")])
+async def test_missing_transcript_is_refused_before_a_worker_is_taken(config, asr_on, transcript):
+    config.asr_for_missing_ref_text = asr_on
+    engine, built = _counting_engine(config, _OmniLikeWorker, transcript=transcript)
+    await engine.start()
+    job = engine._jobs.create()
+    engine.admit()
+
+    with pytest.raises(MissingRefText) as err:
+        async for _ in engine.stream(job, TtsParams(sample="anna_de.wav", text="Hallo."), engine.samples.resolve_path("anna_de.wav")):
+            pass
+
+    assert err.value.args[0].key == "omnivoice.no_ref_text"
+    assert len(built) == 1, "no worker rebuild for a missing transcript"
+    assert built[0].infer_calls == 0
+    assert job.state == ERROR
+    assert engine._pending == 0
+    assert engine._free.qsize() == 1
+
+
+@pytest.mark.asyncio
+async def test_a_resolved_transcript_reaches_the_worker(config):
+    config.asr_for_missing_ref_text = True
+    engine, built = _counting_engine(config, _OmniLikeWorker, transcript="Das ist meine Stimme.")
+    await engine.start()
+
+    job = await _run(engine, TtsParams(sample="anna_de.wav", text="Hallo."))
+
+    assert built[0].refs[0][1] == "Das ist meine Stimme."
+    assert job.state == DONE
+
+
+@pytest.mark.asyncio
+async def test_workers_without_the_flag_still_run_without_a_transcript(config):
+    config.asr_for_missing_ref_text = False
+    engine, built = _counting_engine(config, _TextRecordingWorker)
+    await engine.start()
+
+    job = await _run(engine, TtsParams(sample="anna_de.wav", text="Hallo."))
+
+    assert built[0].refs == [(str(engine.samples.resolve_path("anna_de.wav")), "")]
+    assert job.state == DONE

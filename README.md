@@ -29,10 +29,12 @@ start-qwen-0.6b.bat    # Windows, Qwen3-TTS 0.6B (NVIDIA; AMD/ROCm experimental)
 ./start-qwen-0.6b.sh   # Linux, Qwen3-TTS 0.6B
 start-qwen-1.7b.bat    # Windows, Qwen3-TTS 1.7B (more VRAM, sounds better)
 ./start-qwen-1.7b.sh   # Linux, Qwen3-TTS 1.7B
+start-omnivoice.bat    # Windows, OmniVoice (NVIDIA; AMD/ROCm experimental)
+./start-omnivoice.sh   # Linux, OmniVoice
 ```
 
 The launcher picks (via `--tts-backend f5` / `xtts` / `moss`) which engine is installed and
-loaded. Only the **selected engine** (and, for F5, the selected language) is installed and downloaded. Switching engine or language is a restart; the bootstrap notices what is missing and installs or downloads just that (a few hundred MB to a few GB, with the usual progress events). Weights of engines you no longer use stay on disk until you delete them yourself (`wrapper/models/`). All launchers forward extra arguments, e.g. `start-xtts.bat --language en`.
+loaded. Only the **selected engine** (and, for F5, the selected language) is installed and downloaded. Switching engine or language is a restart; the bootstrap notices what is missing and installs or downloads just that (a few hundred MB to a few GB, with the usual progress events). Weights of engines you no longer use stay on disk until you delete them yourself (`wrapper/models/`). All launchers forward extra arguments, e.g. `start-xtts.bat --language en` or `start-omnivoice.bat --omnivoice-steps 8`.
 
 Under the hood these call `wrapper/bootstrap/install_win.ps1` / `install_linux.sh` (which fetch `uv`)
 with `--start --tts-backend <…>`. A host process that already has a Python can run the bootstrap directly:
@@ -120,6 +122,7 @@ no separate Docker configuration schema. The ones that actually matter in a cont
 | `F5W_TTS_BACKEND` | `xtts` | `xtts` = XTTS-v2, clones from the sample alone, multilingual per request. `f5` = F5-TTS, loads **one** language finetune per process and needs a transcript (or ASR) for the reference clip. `moss` = MOSS-TTS-Nano, multilingual and streaming like XTTS, no transcript needed, and small enough to run on the CPU — but it generates slower than real time, so the consumer has to buffer (see `F5W_MOSS_STREAM`). |
 | `F5W_LANGUAGE` | `de` | F5: which finetune is loaded at startup. XTTS: the fallback when a request omits `language`. |
 | `F5W_UI_LANGUAGE` | unset (= `F5W_LANGUAGE`) | Language of the NDJSON log/progress/error texts (`en`/`de`/`fr`/`ja`, anything else → English). |
+| `F5W_OMNIVOICE_STEPS` | `16` | OmniVoice only: diffusion steps per line (`--omnivoice-steps`, config `omnivoice_steps`). Any integer 4–64 is accepted, other values stop the start with an error; `8` is fastest, `16` the default, `32` the slowest. See [OmniVoice specifics](#omnivoice-specifics). |
 | `F5W_XTTS_FP16` | unset (`false`) | XTTS half precision, ~1.4× faster. CUDA only — silently ignored on CPU. |
 | `F5W_API_KEY` | unset | Requires `Authorization: Bearer <key>` on every endpoint. **Set it if the port is reachable from anywhere but the host** — the server binds `0.0.0.0`. |
 | `F5W_MAX_WORKERS` | `1` | Worker-pool ceiling. Each worker is a full model copy on the device, and one request is served by exactly one worker — more workers buy **concurrency, not speed**. Raise it only if several requests really arrive at once; free VRAM (`(free − reserve) ÷ per_job`) may still cap the count lower. `null` = derive it from VRAM, at most 4. |
@@ -425,8 +428,8 @@ built-in ASR and cached. The `xtts` backend needs no transcript (it clones from 
 
 ## TTS backends
 
-The wrapper ships four interchangeable engines (Qwen in two sizes). A process loads **one** at
-startup, selected by `tts_backend` (config) or `--tts-backend <f5|xtts|moss|pocket|qwen-0.6b|qwen-1.7b>`
+The wrapper ships six interchangeable engines (Qwen in two sizes). A process loads **one** at
+startup, selected by `tts_backend` (config) or `--tts-backend <f5|xtts|moss|pocket|qwen-0.6b|qwen-1.7b|omnivoice>`
 (default `f5`). An unrecognised value is
 rejected at startup with the list of valid names, rather than quietly running F5. `GET /health` reports
 the active backend. Switching is a restart that installs the newly selected engine if it is missing.
@@ -438,6 +441,7 @@ the active backend. Switching is a restart that installs the newly selected engi
 | `moss` | MOSS-TTS-Nano 0.1B (one multilingual model, 19 languages) | **not needed** — clones from the audio alone | code **and weights Apache-2.0** |
 | `pocket` | [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) by Kyutai, CPU, one model per language (24 layers: de/fr/it/es/pt, 6 layers: de/it/es/pt/en; **no Japanese**) | **not needed** — clones from the audio alone | code MIT, weights **CC-BY-4.0**, fetched from a mirror pinned to one commit (the official repo is gated) |
 | `qwen-0.6b` / `qwen-1.7b` | Qwen3-TTS Base via [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts) (CUDA graphs; 10 languages) | **needed** for in-context cloning (sidecar `.txt`, request, or Whisper); without one it falls back to speaker-embedding only | weights **Apache-2.0**; **GPU only** (NVIDIA; AMD/ROCm experimental), own venv `.venv-qwen` (transformers 5) |
+| `omnivoice` | [OmniVoice](https://github.com/k2-fsa/OmniVoice) by k2-fsa (diffusion; one multilingual model) | **needed, and it must match the reference clip exactly** (sidecar `.txt`, request, or Whisper); a request without one is refused with `422` | code Apache-2.0, weights **CC-BY-NC** (non-commercial), audio tokenizer under the Boson Higgs Audio 2 Community License; **GPU only** (NVIDIA; AMD/ROCm experimental, untested), own venv `.venv-omnivoice` |
 
 **Which one should you pick?** `xtts` for the best voices on a machine that can spare the GPU,
 `f5` when you want the lowest total generation time and only need one language per process, and
@@ -447,6 +451,8 @@ usable at all on hardware where the others compete with the game for the card. `
 closest to the reference voices in our German tests (rtf ~0.3, first audio ~0.3 s, ~4 GB VRAM
 while speaking) — but it keeps the GPU busy (≈93 % utilisation while generating vs. ≈26 % for
 XTTS), which matters next to a game. `qwen-1.7b` sounds better still and needs ~5 GB.
+`omnivoice` rates highest in the Echokraut engine list, but does not stream: the line is heard only
+once it is fully generated (see [OmniVoice specifics](#omnivoice-specifics)).
 
 ### Pocket TTS specifics
 
@@ -471,6 +477,26 @@ XTTS), which matters next to a game. `qwen-1.7b` sounds better still and needs ~
   voice is therefore not slower than the rest. Inline references (`ref_audio` + `ref_text`) work.
 - No CPU path: on a machine without a supported GPU the bootstrap refuses before downloading, and a
   GPU worker that fails to start stops the server instead of falling back to the CPU.
+
+### OmniVoice specifics
+
+- **Steps** (`omnivoice_steps`, `--omnivoice-steps <n>`, `F5W_OMNIVOICE_STEPS`; default `16`): the
+  number of diffusion steps per line. Fewer steps are faster, more steps cost proportionally more
+  time. Measured with a game running on a high-end NVIDIA card, first audio arrived after about
+  **1 s at 8 steps, 2 s at 16 and 4 s at 32**. The wrapper accepts any integer from 4 to 64 and
+  refuses anything else at start; the Echokraut plugin offers 8 / 16 / 32. Changing it is a restart
+  with another value, never a reinstall or a download. `GET /health` reports the running value as
+  `omnivoice_steps` (the field is present only for this engine).
+- **No streaming:** the whole line is generated before the first audio is sent, so the time to the
+  first sound grows with the line length and the step count.
+- **The reference transcript must match the reference clip exactly** — a partial or wrong
+  transcript produces garbled speech. File samples get it from a sidecar `<clip>.txt`, the
+  request's `ref_text`, or Whisper (`asr_for_missing_ref_text`); inline references always carry
+  their `ref_text`. A request without any transcript is refused with `422`.
+- **GPU only** (NVIDIA; AMD/ROCm experimental and untested). About **4 GB VRAM** while speaking; the
+  venv `.venv-omnivoice` takes about 6 GB and the model about 3.3 GB on disk.
+- The weights are **CC-BY-NC** (non-commercial), and the bundled audio tokenizer is under the
+  Boson Higgs Audio 2 Community License — see [Licensing](#licensing).
 
 ### MOSS-TTS-Nano specifics
 
@@ -569,18 +595,28 @@ The unit suite mocks F5-TTS/torch, so it runs anywhere without GPU or multi-GB d
 ## Licensing
 
 - **Wrapper code: AGPL-3.0.**
-- **The weights differ per engine, and two of the three are NON-COMMERCIAL.** They are kept strictly
+- **The weights differ per engine, and three of them are NON-COMMERCIAL.** They are kept strictly
   separate from this AGPL code and are *not* shipped in this repo — the bootstrap downloads them at
   runtime into `wrapper/models/`.
   - F5-TTS weights (base + finetunes): **CC-BY-NC-4.0** — non-commercial.
   - XTTS-v2 weights: **Coqui Public Model License (CPML)** — non-commercial.
   - MOSS-TTS-Nano weights: **Apache-2.0** — no such restriction. Audio produced with
     `--tts-backend moss` is yours to use commercially.
+  - OmniVoice weights: **CC-BY-NC** (the model card names no version) — non-commercial. Its audio
+    tokenizer is under the **Boson Higgs Audio 2 Community License**, which incorporates the Meta
+    Llama 3 Community License; products or services with more than 100,000 annual active users
+    need an expanded licence from Boson AI. Attribution required by that licence:
+
+    > Built with Higgs Materials licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., All
+    > Rights Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License, Copyright
+    > Meta Platforms, Inc., All Right Reserved. based on Meta Llama 3
+
   The synthesized audio (model *output*) inherits the terms of whichever engine produced it, so with
-  `f5` or `xtts` **you may not use it commercially** without a separate license from the rights
+  `f5`, `xtts` or `omnivoice` **you may not use it commercially** without a separate license from the rights
   holder. Keep each model's license notice with any distribution and do not relicense the weights.
 - The installed Python packages carry their own (mostly permissive) licenses — f5-tts is **MIT**,
-  coqui-tts is **MPL-2.0**, the rest are BSD/MIT/Apache.
+  coqui-tts is **MPL-2.0**, omnivoice is **Apache-2.0**, librosa is **ISC**, the rest are BSD/MIT/Apache.
 - See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) for the complete manifest of installed
   packages and models with their licenses, and [`licenses/`](licenses/) for vendored full-text
-  licenses (currently the CPML, whose original host `coqui.ai` is offline).
+  licenses (the CPML, whose original host `coqui.ai` is offline, and the Boson Higgs Audio 2 and
+  Meta Llama 3 Community Licenses that cover the OmniVoice audio tokenizer).
