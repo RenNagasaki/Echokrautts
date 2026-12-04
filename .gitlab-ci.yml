@@ -28,7 +28,7 @@ test:
     - python -m pip install --upgrade pip
     # Install dev/test deps explicitly — do NOT `pip install .[dev]`, which would
     # drag in the base deps (f5-tts → torch) that the tests mock and never need.
-    - pip install pytest pytest-asyncio httpx fastapi numpy
+    - pip install pytest pytest-asyncio httpx fastapi "opentelemetry-api<1.46" numpy
   script:
     - cd wrapper
     - python -m pytest -q
