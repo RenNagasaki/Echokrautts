@@ -39,6 +39,8 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 | HTTP-Schicht: server, Web-UI, ratelimit, wav, inline_ref, asr | `docs/claude/http-api.md` |
 | Engines F5/XTTS/Qwen/Pocket/OmniVoice, Custom-Modell, Sprachen | `docs/claude/engines.md` |
 | MOSS (PyTorch + ONNX, Streaming, Knistern, Sprache der Referenz) | `docs/claude/moss.md` |
+| torch-Kompatibilität: audio_compat, torch_compat (rocm_win: torchcodec-Sperre von coqui, fehlendes `torch.distributed`) | `docs/claude/torch-compat.md` |
+| HuggingFace-Cache (`src/hfcache.py`: Cache-Ort, Symlink-Race, Xet-Warnung) | `docs/claude/hfcache.md` |
 | Bootstrap: Installation, Lazy-Install, venv-Gruppen, Marker, Instanz-Lock, Download-Fortschritt | `wrapper/bootstrap/CLAUDE.md` |
 | Docker-Image + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
 | Windows-Test vom Mac, Pocket-Mirror | `tools/CLAUDE.md` |

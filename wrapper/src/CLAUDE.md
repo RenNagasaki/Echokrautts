@@ -24,41 +24,10 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   ckpt_file, vocab_file)` via `hf_hub_download` (cached); `download_all(config)` for install;
   `python -m src.models` entry. Used by BOTH bootstrap (download) and engine (load) — single source
   of truth, no duplication.
-- `src/hfcache.py` — **die EINE Stelle für den Umgang mit dem HuggingFace-Cache** (2026-09-10).
-  Vorher entschied das jede Engine für sich, woraus zwangsläufig zwei leicht verschiedene Politiken
-  werden. `use_models_dir(config)` **SETZT** `HF_HOME`/`HF_HUB_CACHE`/`HF_MODULES_CACHE` (kein
-  setdefault — ein maschinenweiter Cache schickt den Worker sonst ein zweites Mal auf Download, im
-  Container außerhalb des Volumes; zweimal live passiert) und muss VOR dem Import von transformers
-  laufen. `silence_symlink_warning()` stellt `HF_HUB_DISABLE_SYMLINKS_WARNING` — der Hub kann auf
-  einem normalen Windows-Konto keine Symlinks anlegen, erklärt das in zwei Absätzen und kopiert dann
-  einfach, was funktioniert. Die Warnung ist also Rauschen vor einem Nicht-Problem, und Rauschen im
-  Installationslog kostet Supportzeit (siehe die pydub/ffmpeg-Warnung, wegen der ein Nutzer schrieb).
-  ⚠ **Der Fallback hat ein Race (Nutzer-Log 2026-11-01, `WinError 1314` beim XTTS-Download):**
-  `are_symlinks_supported` schreibt VOR dem Test `True` in seinen Cache; `snapshot_download` (8
-  Threads, so lädt Coqui XTTS) liest das in dem Fenster und ruft echtes `os.symlink`.
-  `serialize_symlink_probe()` legt einen Lock um die Probe (ersetzt das Modul-Attribut in
-  `huggingface_hub.file_download`) und MUSS vor jedem parallelen Hub-Download laufen — aufgerufen
-  in `xtts_backend._resolve_model_dir`. F5 (`hf_hub_download`, einzeln) und MOSS (`local_dir`) sind
-  nicht betroffen. Workaround für Nutzer ohne Fix: Windows-Entwicklermodus einschalten.
-  **`silence_xet_warning()` (2026-09-10)** stellt `HF_HUB_DISABLE_XET` — aber **nur, wenn `hf_xet`
-  wirklich fehlt**. Repos auf Xet-Speicher lassen den Hub JE DATEI warnen, dass `hf_xet` schneller
-  waere; bei einem Modell mit Dutzenden Dateien ist das eine Wand aus rotem Text (vom User gemeldet:
-  „die Warnungen nerven“). Ohne das Paket faellt der Download ohnehin auf normales HTTP zurueck — der
-  Schalter aendert also nichts ausser der Ansage. **Die Bedingung ist tragend:** derselbe Schalter
-  schaltet die Funktion AUS, unbedingt gesetzt haette er einem Nutzer, der `hf_xet` spaeter
-  installiert, genau den Tempogewinn genommen, fuer den er es installiert hat.
-  **Live belegt** an einem echten 44-MB-Download aus einem Xet-Repo: ohne Schalter 1 Warnung, mit
-  Schalter 0, Datei kommt beide Male an.
-  Benutzt von `models.py` (F5) und `moss_backend.py`.
-- `src/audio_compat.py` — `ensure_native_audio_loading()`: replaces `torchaudio.load` with a
-  soundfile-based implementation **iff** torchaudio ≥ 2.9 AND torchcodec is absent (`_needs_shim` is
-  pure → unit-testable without torch). Exists for exactly one backend: AMD's native-Windows ROCm
-  build ships torch/torchaudio **2.9.1** and nothing older, and from 2.9 `load` is an alias for
-  `load_with_torchcodec` → system FFmpeg. Patching the attribute (rather than the call sites) is
-  deliberate: both engines call `torchaudio.load` from inside third-party code
-  (`f5_tts.utils_infer`, coqui XTTS) that we do not fork, and attribute lookup happens at call time,
-  so one patch reaches all of them. Called at the top of `Engine.start()`, before any worker — and
-  therefore any engine library — is imported. Idempotent (flag on the function).
+- `src/hfcache.py` — die EINE Stelle für den HuggingFace-Cache (`use_models_dir`, Symlink-Race,
+  Xet-Warnung): **vor Arbeit dort `docs/claude/hfcache.md` lesen.**
+- `src/audio_compat.py`, `src/torch_compat.py` — torch-Kompatibilität (soundfile statt torchcodec,
+  `ReduceOp`-Platzhalter, coqui-Importsperre): **vor Arbeit dort `docs/claude/torch-compat.md` lesen.**
 - `src/ndjson.py` — the ONLY stdout writer; events: starting/progress/ready/log/error/shutdown.
   Every event is stamped with a UTC ISO-8601 `ts` (millisecond precision) in `_write` (additive,
   `setdefault` so an explicit `ts` wins) → the host can time when things happen.
@@ -78,8 +47,10 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   Plugin-/Installer-Änderung nötig**; `ui_language` ist nur für abweichende Wünsche (Standalone).
   **Bewusst englisch & NICHT in der Tabelle (Entwickler-Log):** `tts request start/done`, orphan
   protection, `backend selected`, `inference failed`/`rebuilt worker`, `XTTS fp16 enabled`,
-  Pocket-Konfigzeile, audio_compat, voicepack-zip-slip, `asr-check failed`, alle
-  `*verification failed`-Diagnosen (mit pip-Ausgabe). Plugin/Installer parsen keine Meldungstexte
+  Pocket-Konfigzeile, audio_compat, voicepack-zip-slip, `asr-check failed`, die Diagnosen der
+  Fundament-Prüfungen (`torch/transformers verification failed`, mit pip-Ausgabe). Ein scheiternder
+  Engine-Import ist seit 2026-12-05 eine Nutzermeldung (`boot.engine_unloadable`); nur der englische
+  Fehler-Tail steckt darin im Platzhalter `{error}`. Plugin/Installer parsen keine Meldungstexte
   (nur `event`, Stand 2026-11-13). Neue Nutzermeldung = neuer Schlüssel in allen 4 Sprachen.
 - `src/progress.py` — per-file download progress. `patched_downloads(emit)` swaps the `tqdm` class
   (on `tqdm`/`tqdm.auto`/`tqdm.std`) for a subclass that turns byte-download bars into throttled
@@ -122,6 +93,8 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   treating `rocm_win` as **fragile** (worker build wrapped in try/except AND self-tested, rebuild on
   CPU with a warning, never a dead server). All four URL/version fields live in `config.json` under
   `rocm_windows`, so an AMD release bump is a data edit. All seven URLs verified 200 on 2026-08-07.
+  AMDs torch 2.9.1 ist ohne `torch.distributed` gebaut, und coqui sperrt ab torch 2.9 den Import ohne
+  torchcodec: beides fängt `src/torch_compat.py` ab (`docs/claude/torch-compat.md`).
 - **Worker pool sizing (`max_workers`, default changed to 1 on 2026-08-09).** A worker is one loaded
   model instance on the device; `stream()` takes exactly one out of `_free` for the whole request, so
   extra workers buy **concurrency, not speed** — and each costs a full copy of the weights in VRAM.

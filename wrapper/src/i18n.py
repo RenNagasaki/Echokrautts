@@ -15,9 +15,11 @@ is the ONE table of those texts.
   ``config.ui_language`` if set, otherwise ``config.language`` (the plugin puts
   the client language there), otherwise English.
 
-Developer-only lines (request timing, orphan protection, verification
-diagnostics with pip output) are deliberately NOT in here: they stay English
-so a support log reads the same for everyone.
+Developer-only lines (request timing, orphan protection, the torch/transformers
+verification diagnostics with pip output) are deliberately NOT in here: they
+stay English so a support log reads the same for everyone. A failed engine
+import is a user message (``boot.engine_unloadable``) that carries the English
+error tail in its ``{error}`` placeholder.
 
 Every key MUST carry all four languages with the same placeholders; a test
 enforces it.
@@ -150,6 +152,16 @@ MESSAGES: dict[str, dict[str, str]] = {
         "de": "Installation wird ergänzt ({names})",
         "fr": "Complément de l'installation ({names})",
         "ja": "インストールを追加しています（{names}）",
+    },
+    "boot.engine_unloadable": {
+        "en": "{name} is installed but does not load on this system: {error} "
+              "Starting again installs the same packages again; please send this log to the developers.",
+        "de": "{name} ist installiert, lässt sich auf diesem System aber nicht laden: {error} "
+              "Ein Neustart installiert dieselben Pakete erneut; bitte schicke dieses Log an die Entwickler.",
+        "fr": "{name} est installé mais ne se charge pas sur ce système : {error} "
+              "Un redémarrage réinstalle les mêmes paquets ; merci d'envoyer ce journal aux développeurs.",
+        "ja": "{name} はインストールされていますが、このシステムでは読み込めません: {error} "
+              "再起動しても同じパッケージが再インストールされるだけです。このログを開発者に送ってください。",
     },
     "boot.install_rebuild": {
         "en": "Existing installation is unusable ({problem}) — rebuilding it",

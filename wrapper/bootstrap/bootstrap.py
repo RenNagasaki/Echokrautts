@@ -798,14 +798,10 @@ def _verify_moss(py: str, config) -> None:
     """
     if not (config.moss_install or {}).get("package"):
         return
-    proc = procutil.run([py, "-c", "from moss_tts_nano_runtime import NanoTTSService"])
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
-        raise FatalError(
-            "moss verification failed: " + " | ".join(tail) + ". "
-            "Check config.moss_install (it installs --no-deps on purpose); "
-            "delete .venv and .state/deps-classic.done and rerun."
-        )
+    _verify_import(
+        py, "MOSS-TTS-Nano", "from moss_tts_nano_runtime import NanoTTSService",
+        hint="Check config.moss_install (it installs --no-deps on purpose).",
+    )
 
 
 def _verify_moss_onnx(py: str, config) -> None:
@@ -874,38 +870,54 @@ def _verify_group(
         ENGINE_VERIFIERS[engine_id](py, config)
 
 
-def _verify_import(py: str, label: str, statement: str) -> None:
-    """Assert ``statement`` runs in the venv; the failure carries the real error."""
+def _compat_statement(statement: str, coqui: bool = False) -> str:
+    """Prefix a probe with ``torch_compat``, loaded from THIS wrapper's ``src``.
+
+    The probe runs in the venv with no cwd, so ``src`` would otherwise resolve to
+    the copy installed in the venv, which an older install may lack. A failing
+    probe would turn into a needless rebuild of a working CUDA venv.
+    """
+    steps = "torch_compat.prepare(); " + ("torch_compat.import_coqui(); " if coqui else "")
+    return (
+        f"import sys; sys.path.insert(0, {str(WRAPPER_ROOT)!r}); "
+        f"from src import torch_compat; {steps}{statement}"
+    )
+
+
+def _verify_import(py: str, label: str, statement: str, hint: str = "") -> None:
+    """Assert ``statement`` runs in the venv; the failure carries the real error.
+
+    A reinstall does not cure an import that fails after a clean install (it
+    reinstalls the same packages), so the text asks for the log instead.
+    """
     proc = procutil.run([py, "-c", statement])
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
-        raise FatalError(
-            f"{label} verification failed: " + " | ".join(tail) + ". "
-            "It is reinstalled on the next start."
-        )
+        error = " | ".join(tail) + "." + (f" {hint}" if hint else "")
+        raise FatalError(i18n.t("boot.engine_unloadable", name=label, error=error))
 
 
 def _verify_xtts(py: str, config) -> None:
     """Assert coqui's XTTS model code imports (what the worker loads first)."""
-    _verify_import(py, "xtts", "from TTS.tts.models.xtts import Xtts")
+    _verify_import(py, "XTTS", _compat_statement("from TTS.tts.models.xtts import Xtts", coqui=True))
 
 
 def _verify_qwen(py: str, config) -> None:
     """Assert faster-qwen3-tts imports (it pulls qwen-tts-hf + transformers 5)."""
-    _verify_import(py, "qwen", "from faster_qwen3_tts import FasterQwen3TTS")
+    _verify_import(py, "Qwen", "from faster_qwen3_tts import FasterQwen3TTS")
 
 
 def _verify_omnivoice(py: str, config) -> None:
     """Assert omnivoice imports the way the worker loads it (hub kernels off)."""
     _verify_import(
-        py, "omnivoice",
+        py, "OmniVoice",
         'import os; os.environ["USE_HUB_KERNELS"]="0"; from omnivoice import OmniVoice',
     )
 
 
 def _verify_pocket(py: str, config) -> None:
     """Assert Kyutai's pocket-tts imports (CPU engine)."""
-    _verify_import(py, "pocket", "from pocket_tts import TTSModel")
+    _verify_import(py, "Pocket TTS", "from pocket_tts import TTSModel")
 
 
 def _verify_moss_all(py: str, config) -> None:
@@ -924,13 +936,7 @@ def _verify_f5(py: str, config=None) -> None:
     particular resolution; this import catches whatever the next one is,
     including in a venv that predates the constraint.
     """
-    proc = procutil.run([py, "-c", "import f5_tts.api"])
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
-        raise FatalError(
-            "f5-tts verification failed: " + " | ".join(tail) + ". "
-            "Delete .venv and .state/deps-classic.done and rerun."
-        )
+    _verify_import(py, "F5-TTS", _compat_statement("import f5_tts.api"))
 
 
 def _verify_torch(py: str, config, expected_version: str | None = None) -> None:
@@ -962,7 +968,7 @@ def _verify_torch(py: str, config, expected_version: str | None = None) -> None:
             f"torch verification failed: installed={info!r}; "
             f"expected torch=={expected} and no torchcodec. "
             "The project install re-introduced an incompatible torch/torchcodec; "
-            "delete .venv and .state/deps-classic.done and rerun."
+            "the installation is rebuilt."
         )
 
 
@@ -980,7 +986,7 @@ def _verify_transformers(py: str) -> None:
             "transformers verification failed: XTTS requires "
             "transformers.pytorch_utils.isin_mps_friendly (removed in transformers "
             "5.x). Constrain transformers<5 (config.transformers_constraint); "
-            "delete .venv and .state/deps-classic.done and rerun."
+            "the installation is rebuilt."
         )
 
 

@@ -114,3 +114,31 @@ def test_download_all_covers_every_language(monkeypatch, fake_hf, tmp_path):
     assert "hvoss-techfak/F5-TTS-German" in downloaded_repos
     assert "RASPIAUDIO/F5-French-MixedSpeakers-reduced" in downloaded_repos
     assert "Jmica/F5TTS" in downloaded_repos
+
+
+def test_main_adapts_torch_before_downloading(monkeypatch):
+    from torch_fakes import install_torch
+
+    torch = install_torch(monkeypatch, "2.9.1+rocm7.2.1", distributed=False)
+    seen = []
+    monkeypatch.setattr(models, "load_config", lambda: Config())
+    monkeypatch.setattr(
+        models, "download_all", lambda cfg, only: seen.append((hasattr(torch.distributed, "ReduceOp"), only))
+    )
+
+    assert models.main(["--active-language"]) == 0
+    assert seen == [(True, [Config().language])]
+
+
+def test_main_reports_a_failed_download(monkeypatch, capsys):
+    monkeypatch.setattr(models, "load_config", lambda: Config())
+
+    def boom(cfg, only):
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(models, "download_all", boom)
+
+    assert models.main([]) == 1
+    out = capsys.readouterr().out
+    assert '"key": "model.download_failed"' in out
+    assert "network down" in out

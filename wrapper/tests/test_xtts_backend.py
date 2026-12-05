@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from src import xtts_backend
+from torch_fakes import fresh_modules  # noqa: F401
 from src.config import Config
 
 
@@ -325,3 +326,47 @@ def test_stream_holds_the_model_only_inside_a_step():
     assert worker._busy.locked() is False
     assert len(list(gen)) == 1
     assert worker._busy.locked() is False
+
+
+def test_download_passes_coquis_torchcodec_guard_on_torch_2_9(tmp_path, monkeypatch, fresh_modules):
+    """coqui refuses `import TTS` on torch >= 2.9 without torchcodec, which the wrapper never installs."""
+    from torch_fakes import install_torch, write_coqui
+
+    install_torch(monkeypatch, "2.9.1+rocm7.2.1", distributed=False)
+    write_coqui(fresh_modules, manage=True)
+    monkeypatch.setattr(xtts_backend.hfcache, "serialize_symlink_probe", lambda: None)
+    cfg = Config(models_dir=str(tmp_path / "models"))
+
+    model_dir = xtts_backend._resolve_model_dir(cfg)
+    xtts_backend.download_model(cfg)
+
+    assert model_dir == str(cfg.models_path / xtts_backend.XTTS_MODEL)
+    assert "torchcodec" not in sys.modules
+
+
+def test_main_adapts_torch_before_downloading(monkeypatch):
+    from torch_fakes import install_torch
+
+    torch = install_torch(monkeypatch, "2.9.1+rocm7.2.1", distributed=False)
+    seen = []
+    monkeypatch.setattr(xtts_backend, "load_config", lambda: Config())
+    monkeypatch.setattr(
+        xtts_backend, "download_model", lambda cfg: seen.append(hasattr(torch.distributed, "ReduceOp"))
+    )
+
+    assert xtts_backend.main() == 0
+    assert seen == [True]
+
+
+def test_main_reports_a_failed_download(monkeypatch, capsys):
+    monkeypatch.setattr(xtts_backend, "load_config", lambda: Config())
+
+    def boom(cfg):
+        raise RuntimeError("hub unreachable")
+
+    monkeypatch.setattr(xtts_backend, "download_model", boom)
+
+    assert xtts_backend.main() == 1
+    out = capsys.readouterr().out
+    assert '"key": "model.download_failed"' in out
+    assert "hub unreachable" in out

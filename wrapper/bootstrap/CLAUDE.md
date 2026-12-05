@@ -66,7 +66,21 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
   (AMD's wheels are cp312-only; uv fetches the interpreter itself), and `_verify_torch` takes an
   `expected_version` so the 2.9.1 build is not rejected against the 2.7.0 pin. The re-pin after the
   engine install happens on BOTH shapes — f5-tts/coqui can otherwise pull a stock torch over AMD's
-  build. torchcodec stays uninstalled everywhere (`audio_compat` covers 2.9's `load`).
+  build. torchcodec stays uninstalled everywhere (`audio_compat` covers 2.9's `load`; coqui's
+  import guard for torch ≥ 2.9 without torchcodec is passed by `torch_compat.import_coqui()`, see
+  `docs/claude/torch-compat.md`).
+- **F5/XTTS-Probes laden `torch_compat` aus DIESEM Wrapper (2026-12-05).** `_compat_statement` setzt
+  `WRAPPER_ROOT` vorn auf `sys.path` und ruft `prepare()` (XTTS zusätzlich `import_coqui()`) vor dem
+  Import. Grund: die Probe läuft per `py -c` ohne cwd im venv, `src` wäre sonst die dort installierte
+  Kopie. Eine ältere ohne `torch_compat` ließe die Probe scheitern und einen funktionierenden
+  CUDA-venv neu bauen. Die anderen Engines behalten ihre Probe-Befehle unverändert.
+- **Ehrliche Fehlermeldung bei Engine-Importen (2026-12-05).** `_verify_import` (F5, XTTS, MOSS, Qwen,
+  OmniVoice, Pocket) wirft `FatalError(i18n.t("boot.engine_unloadable", ...))`: installiert, lädt
+  aber nicht; ein Neustart installiert dasselbe nochmal → Log schicken. Vorher versprachen die Texte
+  „wird beim nächsten Start neu installiert" bzw. „.venv löschen und neu starten", was bei einem
+  deterministischen Importfehler (rocm_win) nichts ändert. Die Fundament-Prüfungen (torch,
+  transformers) sagen jetzt „wird neu gebaut" statt einer Handanweisung. Ausnahme `_verify_moss_onnx`:
+  dort stimmt „reinstalled on the next start" (reparierbares fehlendes Paket).
 - `bootstrap/bootstrap.py` — idempotent 6-step install (markers in `.state/`); see below.
   **`_server_env` forwards the WHOLE resolved config** to the server subprocess as `F5W_*`
   (`_config_env` + `_env_value`, the inverse of `config._coerce`). The server is a subprocess that

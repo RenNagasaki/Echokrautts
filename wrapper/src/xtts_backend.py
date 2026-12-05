@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import hfcache, i18n, ndjson, progress, selftest
+from . import hfcache, i18n, ndjson, progress, selftest, torch_compat
 from .config import Config, load_config
 from .inline_ref import ConditioningCache, InlineReference
 
@@ -202,6 +202,7 @@ def _resolve_model_dir(config: Config) -> str:
     # Coqui downloads with a parallel snapshot_download — without this, a
     # Windows account without Developer Mode dies with WinError 1314.
     hfcache.serialize_symlink_probe()
+    torch_compat.import_coqui()
     from TTS.utils.manage import ModelManager  # lazy: heavy import
 
     manager = ModelManager(output_prefix=str(config.models_path))
@@ -224,6 +225,8 @@ class XTTSWorker:
 
     def __init__(self, config: Config, device: str):
         import torch  # noqa: F401  lazy: heavy import (ensures torch is present)
+
+        torch_compat.import_coqui()
         from TTS.tts.configs.xtts_config import XttsConfig
         from TTS.tts.models.xtts import Xtts
 
@@ -436,15 +439,22 @@ def download_model(config: Config) -> None:
     ndjson.log(i18n.t("model.ready", name="XTTS-v2"))
 
 
-if __name__ == "__main__":
-    # Entry point used by the bootstrap (run inside the venv) when the active
-    # backend is XTTS: downloads the XTTS-v2 weights into models/.
+def main() -> int:
+    """Entry point used by the bootstrap (run inside the venv) when the active
+    backend is XTTS: downloads the XTTS-v2 weights into models/."""
     import sys
     import traceback
 
     try:
-        download_model(load_config())
+        cfg = load_config()
+        torch_compat.prepare()
+        download_model(cfg)
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
         ndjson.error(i18n.t("model.download_failed", name="XTTS-v2", error=exc), fatal=True)
-        raise SystemExit(1)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from src import i18n
 from src.config import Config
 
 WRAPPER_ROOT = Path(__file__).resolve().parent.parent
@@ -183,13 +184,24 @@ def test_omnivoice_verifier_imports_with_hub_kernels_off(bootstrap, monkeypatch)
 
 
 def test_omnivoice_verifier_failure_names_the_engine(bootstrap, monkeypatch):
+    before = i18n.active()
+    i18n.set_language("en")
+    try:
+        _assert_omnivoice_failure_names_the_engine(bootstrap, monkeypatch)
+    finally:
+        i18n.set_language(before)
+
+
+def _assert_omnivoice_failure_names_the_engine(bootstrap, monkeypatch):
     monkeypatch.setattr(
         bootstrap.procutil, "run",
         lambda *a, **k: _Proc(returncode=1, stderr="ModuleNotFoundError: No module named 'omnivoice'"),
     )
     with pytest.raises(bootstrap.FatalError) as err:
         bootstrap.ENGINE_VERIFIERS["omnivoice"]("py", Config())
-    assert str(err.value).startswith("omnivoice verification failed: ModuleNotFoundError")
+    assert str(err.value).startswith(
+        "OmniVoice is installed but does not load on this system: ModuleNotFoundError"
+    )
 
 
 def test_the_omnivoice_server_runs_from_its_venv(bootstrap, monkeypatch):

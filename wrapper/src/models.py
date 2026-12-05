@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from . import hfcache, i18n, ndjson, progress
+from . import hfcache, i18n, ndjson, progress, torch_compat
 from .config import Config, load_config
 
 
@@ -152,18 +152,25 @@ def download_all(config: Config, languages: Optional[list[str]] = None) -> None:
             ndjson.log(i18n.t("model.ready", name=f"F5 ({lang})"))
 
 
-if __name__ == "__main__":
-    # Entry point (run inside the venv). Without a flag it downloads every
-    # configured language (container); `--active-language` only the language
-    # the server is about to load (native bootstrap, lazy install).
+def main(argv: Optional[list[str]] = None) -> int:
+    """Entry point (run inside the venv). Without a flag it downloads every
+    configured language (container); `--active-language` only the language
+    the server is about to load (native bootstrap, lazy install)."""
     import sys
     import traceback
 
+    args = sys.argv[1:] if argv is None else argv
     try:
         cfg = load_config()
-        only = [cfg.language] if "--active-language" in sys.argv[1:] else None
+        torch_compat.prepare()
+        only = [cfg.language] if "--active-language" in args else None
         download_all(cfg, only)
     except Exception as exc:  # noqa: BLE001 — surface as a fatal NDJSON error
         traceback.print_exc(file=sys.stderr)
         ndjson.error(i18n.t("model.download_failed", name="F5", error=exc), fatal=True)
-        raise SystemExit(1)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

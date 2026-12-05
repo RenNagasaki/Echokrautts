@@ -711,3 +711,20 @@ async def test_workers_without_the_flag_still_run_without_a_transcript(config):
 
     assert built[0].refs == [(str(engine.samples.resolve_path("anna_de.wav")), "")]
     assert job.state == DONE
+
+
+async def test_start_adapts_torch_before_the_first_worker_is_built(monkeypatch):
+    """AMD's Windows torch has no torch.distributed; F5's import chain needs ReduceOp."""
+    from torch_fakes import install_torch
+
+    torch = install_torch(monkeypatch, "2.9.1+rocm7.2.1", distributed=False)
+    seen = []
+
+    def factory(index, device):
+        seen.append(hasattr(torch.distributed, "ReduceOp"))
+        return FakeWorker()
+
+    engine = Engine(Config(), cpu_detection(), JobRegistry(), worker_factory=factory)
+    await engine.start()
+
+    assert seen == [True]

@@ -32,7 +32,7 @@ from typing import AsyncIterator, Callable, Iterator, Optional, Protocol, Union
 
 import numpy as np
 
-from . import audio_compat, engines, i18n, ndjson, selftest
+from . import engines, i18n, ndjson, selftest, torch_compat
 from .asr import PcmTranscriber, whisper_transcribe
 from .config import Config
 from .gpu_detect import Detection
@@ -542,9 +542,9 @@ class Engine:
         self._started = True
         self._loop = asyncio.get_running_loop()
         # Before any worker (and therefore any engine library) is imported: make
-        # sure torchaudio.load decodes without TorchCodec/FFmpeg. Only matters on
-        # torchaudio >= 2.9, i.e. AMD's native-Windows ROCm build.
-        audio_compat.ensure_native_audio_loading()
+        # sure torchaudio.load decodes without TorchCodec/FFmpeg and torch.distributed
+        # has what encodec needs. Only matters on AMD's native-Windows ROCm build.
+        torch_compat.prepare()
         count = max(1, self._detection.max_workers_hint)
         device = self._detection.device
         for i in range(count):
