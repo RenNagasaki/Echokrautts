@@ -227,6 +227,11 @@ class Config:
             ],
         }
     )
+    # rocm_win only: who runs convolutions (ROCM_CONV_MODES). "miopen" is torch's
+    # default; on gfx1200 MIOpen searched per new tensor shape with no workspace
+    # (tester run 2026-12-06, XTTS/Qwen/OmniVoice rtf 2-40). "native" turns MIOpen
+    # off (rocBLAS GEMM), "miopen-benchmark" lets torch benchmark with a workspace.
+    rocm_conv: str = "miopen"
     samples_dir: str = "samples"
     models_dir: str = "models"
     # First-start convenience: with an empty samples folder every /tts is a 404,
@@ -494,6 +499,18 @@ def omnivoice_steps_reason(config: Config) -> Optional[str]:
     return i18n.t(
         "config.omnivoice_steps_invalid", value=value, min=OMNIVOICE_STEPS_MIN, max=OMNIVOICE_STEPS_MAX
     )
+
+
+ROCM_CONV_MODES = ("miopen", "miopen-benchmark", "native")
+
+
+def rocm_conv_reason(config: Config) -> Optional[str]:
+    """Why ``config.rocm_conv`` is unusable, localized; None when it is valid."""
+    if config.rocm_conv in ROCM_CONV_MODES:
+        return None
+    from . import i18n
+
+    return i18n.t("config.rocm_conv_invalid", value=config.rocm_conv, modes=", ".join(ROCM_CONV_MODES))
 
 
 def _field_names() -> list[str]:

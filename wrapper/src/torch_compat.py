@@ -62,6 +62,21 @@ def prepare() -> None:
     audio_compat.ensure_native_audio_loading()
 
 
+def use_rocm_conv(mode: str) -> None:
+    """Choose who runs convolutions on AMD's native-Windows ROCm build (``rocm_win``).
+
+    ``mode`` is one of ``config.ROCM_CONV_MODES``: ``miopen`` keeps torch's
+    defaults, ``miopen-benchmark`` sets ``cudnn.benchmark``, ``native`` disables
+    MIOpen so torch falls back to its own GEMM-based convolutions.
+    """
+    torch = _import_torch()
+    if torch is None:
+        return
+    cudnn = torch.backends.cudnn
+    cudnn.enabled = mode != "native"
+    cudnn.benchmark = mode == "miopen-benchmark"
+
+
 def import_coqui() -> None:
     """Import coqui's ``TTS`` package past its torchcodec guard, where that guard would refuse.
 

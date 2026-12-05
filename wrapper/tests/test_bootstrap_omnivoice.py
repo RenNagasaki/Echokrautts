@@ -210,3 +210,15 @@ def test_the_omnivoice_server_runs_from_its_venv(bootstrap, monkeypatch):
     monkeypatch.setattr(bootstrap, "_server_env", lambda config: {})
     bootstrap.step_serve(Config(tts_backend="omnivoice"))
     assert ".venv-omnivoice" in Path(seen[0][0]).parts
+
+
+def test_an_unknown_rocm_conv_is_refused_on_rocm_win_before_any_install(bootstrap):
+    with pytest.raises(bootstrap.FatalError) as err:
+        bootstrap.step_deps(Config(tts_backend="qwen-0.6b", rocm_conv="fast"), _detection(bootstrap, "rocm_win"))
+    assert bootstrap._calls == []
+    assert err.value.message.key == "config.rocm_conv_invalid"
+
+
+def test_rocm_conv_is_not_checked_off_rocm_win(bootstrap):
+    bootstrap.step_deps(Config(tts_backend="qwen-0.6b", rocm_conv="fast"), _detection(bootstrap))
+    assert any("faster-qwen3-tts==0.5.4" in c for c in bootstrap._calls)

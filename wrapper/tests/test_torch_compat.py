@@ -14,7 +14,7 @@ import sys
 import pytest
 
 from src import torch_compat
-from torch_fakes import fresh_modules, hide_torch, install_torch, write_coqui  # noqa: F401
+from torch_fakes import add_cudnn, fresh_modules, hide_torch, install_torch, write_coqui  # noqa: F401
 
 _ENCODEC_LIKE = "import torch\n\n\ndef all_reduce(tensor, op=torch.distributed.ReduceOp.SUM):\n    return op\n"
 
@@ -157,3 +157,21 @@ def test_import_coqui_is_a_no_op_once_coqui_is_loaded(monkeypatch, fresh_modules
 )
 def test_torch_base_version(text, expected):
     assert torch_compat._torch_base_version(text) == expected
+
+
+@pytest.mark.parametrize(
+    "mode, enabled, benchmark",
+    [("miopen", True, False), ("miopen-benchmark", True, True), ("native", False, False)],
+)
+def test_use_rocm_conv_sets_the_cudnn_flags(monkeypatch, mode, enabled, benchmark):
+    cudnn = add_cudnn(install_torch(monkeypatch, "2.9.1+rocm7.2.1", distributed=False))
+    cudnn.benchmark = not benchmark
+
+    torch_compat.use_rocm_conv(mode)
+
+    assert (cudnn.enabled, cudnn.benchmark) == (enabled, benchmark)
+
+
+def test_use_rocm_conv_without_torch_does_nothing(monkeypatch):
+    hide_torch(monkeypatch)
+    torch_compat.use_rocm_conv("native")

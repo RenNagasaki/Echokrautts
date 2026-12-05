@@ -34,7 +34,7 @@ import numpy as np
 
 from . import engines, i18n, ndjson, selftest, torch_compat
 from .asr import PcmTranscriber, whisper_transcribe
-from .config import Config
+from .config import Config, rocm_conv_reason
 from .gpu_detect import Detection
 from .inline_ref import ConditioningCache, InlineReference, ensure_sentence_end
 from .jobs import CANCELLED, DONE, ERROR, Job, JobRegistry
@@ -545,6 +545,12 @@ class Engine:
         # sure torchaudio.load decodes without TorchCodec/FFmpeg and torch.distributed
         # has what encodec needs. Only matters on AMD's native-Windows ROCm build.
         torch_compat.prepare()
+        if self.backend == "rocm_win":
+            reason = rocm_conv_reason(self._config)
+            if reason:
+                raise RuntimeError(reason)
+            torch_compat.use_rocm_conv(self._config.rocm_conv)
+            ndjson.log(i18n.t("engine.rocm_conv", mode=self._config.rocm_conv))
         count = max(1, self._detection.max_workers_hint)
         device = self._detection.device
         for i in range(count):
@@ -640,6 +646,7 @@ class Engine:
                 if self._config.tts_backend == "omnivoice"
                 else {}
             ),
+            **({"rocm_conv": self._config.rocm_conv} if self.backend == "rocm_win" else {}),
         }
 
     # ----------------------------------------------------------------- ASR

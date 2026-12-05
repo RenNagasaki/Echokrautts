@@ -35,7 +35,7 @@ WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
 from src import engines, gpu_detect, i18n, instance, ndjson, procutil  # noqa: E402
-from src.config import load_config, omnivoice_steps_reason  # noqa: E402
+from src.config import load_config, omnivoice_steps_reason, rocm_conv_reason  # noqa: E402
 
 TOTAL_STEPS = 6
 STATE_DIR = WRAPPER_ROOT / ".state"
@@ -669,6 +669,8 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     reason = engines.unsupported_device_reason(spec, det.backend) or engines.unsupported_language_reason(spec, config)
     if not reason and spec.group == engines.OMNIVOICE_GROUP:
         reason = omnivoice_steps_reason(config)
+    if not reason and det.backend == "rocm_win":
+        reason = rocm_conv_reason(config)
     if reason:
         raise FatalError(reason)
     group = spec.group

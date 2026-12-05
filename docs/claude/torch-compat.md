@@ -32,3 +32,27 @@ Windows-torch 2.9.1); Erkennung und Installation siehe `wrapper/src/CLAUDE.md` �
     `XTTSWorker.__init__`, XTTS-Probe). Ein kaputtes coqui im gemeinsamen classic-venv darf F5/MOSS/
     Pocket nicht mitreißen. Auf CUDA/CPU (torch 2.7, distributed vorhanden) ändert beides nichts.
   - **Live auf AMD ungeprüft** (keine Hardware hier); Tests: `tests/test_torch_compat.py` (Fakes).
+
+## Tempo auf rocm_win (2026-12-06, Tester-Lauf RX 9060 XT gfx1200)
+- **Befund (read-only, aus `test-result`):** warm rtf XTTS 8-19, Qwen 0.6B 20-42, Qwen 1.7B 3-14,
+  OmniVoice 2,3-2,7, F5 2,8-4,5, Pocket (CPU) 15-20; MOSS (ONNX, CPU) 0,4-0,8 normal.
+  - **XTTS/Qwen/OmniVoice = MIOpen-Faltungen:** nur diese drei loggen `MIOpen(HIP): Warning
+    [IsEnoughWorkspace] … GemmFwdRest … size: 0` (XTTS 336×, viele Workspace-Größen = viele Shapes).
+    Torch gibt MIOpen ohne `cudnn.benchmark` keinen Workspace, für gfx1200 fehlen Find-DB-Einträge →
+    Rückfall-Lösung je neuem Shape. Passt zu den Zeiten: XTTS liefert Teil 1 in 0,64 s, danach ~16 s je
+    Teil (coqui `inference_stream` dekodiert jedes Mal ALLE bisherigen Latents → neue Länge je Teil);
+    Qwen 1.7B 167 → 41 → 27 s und schneller als 0.6B, das davor lief (gemeinsamer Codec-Decoder,
+    MIOpen-Cache auf Platte).
+  - **F5:** keine MIOpen-Warnung, aber SDPA meldet Flash/Mem-Efficient als „experimental" → Math-Pfad.
+    Erwartung aus FLOPs (~1/5 RTX 5090) wäre rtf ~1,6.
+  - **Pocket:** teilt die classic-venv mit AMDs torch; Verdacht CPU-Kernel des AMD-Wheels (ohne
+    MKL/oneDNN?). Unbelegt bis `bench-venv.txt` (torch-Config + CPU-Matmul) vorliegt.
+- **Schalter `rocm_conv`** (`F5W_ROCM_CONV`, `--rocm-conv`; nur `rocm_win`): `miopen` (Default = bisheriges
+  Verhalten), `miopen-benchmark` (`cudnn.benchmark`, MIOpen bekommt Workspace, sucht aber je Shape),
+  `native` (`cudnn.enabled=False` → torch-eigene GEMM-Faltung über rocBLAS). `torch_compat.use_rocm_conv`
+  in `Engine.start` vor dem ersten Worker; ungültiger Wert → `config.rocm_conv_invalid` im Bootstrap
+  (vor jeder Installation) bzw. RuntimeError im Server. `/health.rocm_conv` nur auf rocm_win. Auf
+  CUDA/CPU wird er weder geprüft noch angewandt.
+- **Default bleibt `miopen`, bis der Variantenlauf des Kits (tools/CLAUDE.md › AMD-Test) entscheidet.**
+  Kandidaten danach: `rocm_conv` je Engine, `MIOPEN_FIND_MODE=FAST`, `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`
+  (beide reine Umgebungsvariablen, heute nur im Kit gesetzt), Pocket mit CPU-torch in eigener venv.

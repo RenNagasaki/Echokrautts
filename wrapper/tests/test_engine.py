@@ -728,3 +728,46 @@ async def test_start_adapts_torch_before_the_first_worker_is_built(monkeypatch):
     await engine.start()
 
     assert seen == [True]
+
+
+def _rocm_win_detection() -> Detection:
+    return Detection(backend="rocm_win", device="cuda", torch_index_url="x", max_workers_hint=1)
+
+
+async def test_start_on_rocm_win_applies_rocm_conv_before_the_first_worker(monkeypatch):
+    from torch_fakes import add_cudnn, install_torch
+
+    torch = install_torch(monkeypatch, "2.9.1+rocm7.2.1", distributed=False)
+    add_cudnn(torch)
+    seen = []
+
+    def factory(index, device):
+        seen.append(torch.backends.cudnn.enabled)
+        return FakeWorker()
+
+    engine = Engine(Config(rocm_conv="native"), _rocm_win_detection(), JobRegistry(), worker_factory=factory)
+    await engine.start()
+
+    assert seen == [False]
+    assert engine.health()["rocm_conv"] == "native"
+
+
+async def test_start_on_rocm_win_refuses_an_unknown_rocm_conv():
+    built = []
+    engine = Engine(Config(rocm_conv="fast"), _rocm_win_detection(), JobRegistry(),
+                    worker_factory=lambda i, d: built.append(i) or FakeWorker())
+    with pytest.raises(RuntimeError, match="'fast'"):
+        await engine.start()
+    assert built == []
+
+
+async def test_start_elsewhere_leaves_convolutions_alone(monkeypatch):
+    from torch_fakes import add_cudnn, install_torch
+
+    torch = install_torch(monkeypatch, "2.7.0", distributed=True)
+    add_cudnn(torch)
+    engine = _engine_on(Config(rocm_conv="native"), "cuda")
+    await engine.start()
+
+    assert torch.backends.cudnn.enabled is True
+    assert "rocm_conv" not in engine.health()

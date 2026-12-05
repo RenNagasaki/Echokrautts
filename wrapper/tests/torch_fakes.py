@@ -66,6 +66,12 @@ def install_torch(monkeypatch, version: str, distributed: bool) -> types.ModuleT
     return torch
 
 
+def add_cudnn(torch: types.ModuleType) -> types.SimpleNamespace:
+    """Give a fake torch ``backends.cudnn`` with torch's defaults; returns it."""
+    torch.backends = types.SimpleNamespace(cudnn=types.SimpleNamespace(enabled=True, benchmark=False))
+    return torch.backends.cudnn
+
+
 def hide_torch(monkeypatch) -> None:
     """Make ``import torch`` fail, whatever is installed."""
     monkeypatch.setitem(sys.modules, "torch", None)

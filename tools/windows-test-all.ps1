@@ -10,6 +10,9 @@
       every engine so an aborted run still leaves a sendable file.
   Besides the per-engine files the results hold console.log (everything shown in the window),
   system.txt (OS, CPU, RAM, GPU, VRAM, driver) and packages-<venv>.txt (torch probe + packages).
+  An engine entry may carry settings variants: "xtts+native", "f5+aotriton+native" (see
+  $Variants); each entry is its own run with its own result, so one run compares settings.
+  bench-<venv>.txt holds a CPU/GPU speed probe per venv (windows-test-env.py --bench).
   Expects <root>/wrapper and <root>/tools side by side. Windows PowerShell 5.1 compatible, ASCII only
   (5.1 reads a BOM-less file as ANSI).
 #>
@@ -32,6 +35,23 @@ $minFreeGb = 60
 
 # The ssh driver joins the list into one string; split it here so both callers work.
 $Engines = @($Engines | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ })
+
+# Settings variants for native-Windows ROCm, appended to an engine with "+".
+#   native    convolutions without MIOpen (wrapper option rocm_conv)
+#   bench     MIOpen with torch's benchmark mode, which hands it a workspace
+#   findfast  MIOpen's quick find mode
+#   aotriton  flash/mem-efficient attention, which torch calls experimental on RDNA
+$Variants = @{
+    "native"   = @{ Extra = "--rocm-conv native" }
+    "bench"    = @{ Extra = "--rocm-conv miopen-benchmark" }
+    "findfast" = @{ Env = "MIOPEN_FIND_MODE=FAST" }
+    "aotriton" = @{ Env = "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1" }
+}
+foreach ($e in $Engines) {
+    foreach ($v in @($e -split '\+' | Select-Object -Skip 1)) {
+        if (-not $Variants.ContainsKey($v)) { throw "unknown variant '$v' in '$e' (known: $($Variants.Keys -join ', '))" }
+    }
+}
 
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -67,8 +87,19 @@ function Write-Packages {
         Where-Object { $_.Name -ne ".venv-test" } | ForEach-Object {
             $py = Join-Path $_.FullName "Scripts\python.exe"
             if (-not (Test-Path $py)) { return }
+            $name = $_.Name.TrimStart('.')
             $report = & $py -I $envProbe 2>&1 | ForEach-Object { "$_" }
-            $report | Set-Content -Encoding UTF8 (Join-Path $out "packages-$($_.Name.TrimStart('.')).txt")
+            $report | Set-Content -Encoding UTF8 (Join-Path $out "packages-$name.txt")
+            # Once per venv; it uses the GPU, so it runs between engines, never next to a server.
+            $benchFile = Join-Path $out "bench-$name.txt"
+            if (Test-Path $benchFile) { return }
+            $benchCache = Join-Path $root ".windows-test-cache\miopen\bench-$name"
+            if (Test-Path $benchCache) { Remove-Item $benchCache -Recurse -Force }
+            $env:MIOPEN_USER_DB_PATH     = Join-Path $benchCache "db"
+            $env:MIOPEN_CUSTOM_CACHE_DIR = Join-Path $benchCache "cache"
+            $bench = & $py -I $envProbe --bench 2>&1 | ForEach-Object { "$_" }
+            Remove-Item env:MIOPEN_USER_DB_PATH, env:MIOPEN_CUSTOM_CACHE_DIR -ErrorAction SilentlyContinue
+            $bench | Set-Content -Encoding UTF8 $benchFile
         }
 }
 
@@ -94,9 +125,14 @@ if ($freeGb -lt $minFreeGb) {
 }
 
 foreach ($e in $Engines) {
-    $backend = $e; $extra = ""
-    if ($e -eq "pocket-6") { $backend = "pocket"; $extra = "--pocket-layers 6" }
-    if ($e -match '^omnivoice-(\d+)$') { $backend = "omnivoice"; $extra = "--omnivoice-steps $($Matches[1])" }
+    $parts = @($e -split '\+')
+    $backend = $parts[0]; $extra = ""; $envVars = @()
+    if ($backend -eq "pocket-6") { $backend = "pocket"; $extra = "--pocket-layers 6" }
+    if ($backend -match '^omnivoice-(\d+)$') { $backend = "omnivoice"; $extra = "--omnivoice-steps $($Matches[1])" }
+    foreach ($v in @($parts | Select-Object -Skip 1)) {
+        if ($Variants[$v].Extra) { $extra = ("$extra " + $Variants[$v].Extra).Trim() }
+        if ($Variants[$v].Env) { $envVars += $Variants[$v].Env }
+    }
 
     $testArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $single,
                   "-Backend", $backend, "-Label", $e, "-ExpectBackend", $ExpectBackend)
@@ -104,6 +140,7 @@ foreach ($e in $Engines) {
     # fallback fails the test. MOSS and Pocket run on the CPU on purpose.
     if ($backend -ne "moss" -and $backend -ne "pocket") { $testArgs += @("-ExpectDevice", "cuda") }
     if ($extra) { $testArgs += @("-Extra", $extra) }
+    if ($envVars) { $testArgs += @("-EnvVars", ($envVars -join ';')) }
     if ($Cold) { $testArgs += "-Cold" }
     $Cold = $false   # only the first engine installs cold, the others reuse the install
 
@@ -128,7 +165,7 @@ $rows = foreach ($e in $Engines) {
     if (-not $r -or $r.status -ne "OK") { $failed += $e }
     if (-not $r) {
         [pscustomobject]@{ Engine = $e; Status = "MISSING"; Detected = ""; Device = ""; Audio = ""; Cold = ""; Warm = ""
-                           Error = "no result: the test script stopped before writing one" }
+                           MIOpenMB = ""; Error = "no result: the test script stopped before writing one" }
         continue
     }
     [pscustomobject]@{
@@ -139,6 +176,7 @@ $rows = foreach ($e in $Engines) {
         Audio    = $r.audio
         Cold     = $r.cold
         Warm     = (@($r.warm) | Where-Object { $_ } | ForEach-Object { "{0}/{1}" -f $_.audio, $_.seconds }) -join ", "
+        MIOpenMB = $r.miopen_mb
         Error    = $r.error
     }
 }
@@ -146,7 +184,7 @@ $rows = foreach ($e in $Engines) {
 Write-Host ""
 Write-Host "GPU: $gpu"
 Write-Host "(Audio = seconds of audio, Cold = seconds for the first request, Warm = audio/seconds)"
-$rows | Format-Table -AutoSize -Wrap Engine, Status, Detected, Device, Audio, Cold, Warm, Error | Out-String -Width 200 | Write-Host
+$rows | Format-Table -AutoSize -Wrap Engine, Status, Detected, Device, Audio, Cold, Warm, MIOpenMB, Error | Out-String -Width 200 | Write-Host
 
 $exitCode = if ($failed.Count -gt 0) { 1 } else { 0 }
 if ($failed.Count -gt 0) { Write-Host "Failed: $($failed -join ' ')" -ForegroundColor Red }

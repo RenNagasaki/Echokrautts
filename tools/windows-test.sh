@@ -5,6 +5,7 @@
 # Läuft unter dem normalen Konto des PCs (ssh-Alias aus dem streaming-pc-Repo, mac/install-mac.sh).
 #
 #   tools/windows-test.sh [Engine … | all]  Standard: xtts f5 moss (nacheinander, eine Installation)
+#                                          Engine[+Variante…], z. B. xtts+native (Varianten: windows-test-all.ps1)
 #     --amd       AMD-Rechner statt Gaming-PC: erwartet rocm_win, Standard-Engines = all
 #     --keep      vorhandene Installation auf dem PC weiterverwenden (sonst jedes Mal frisch)
 #     --cold      zusätzlich uvs Wheel-Cache umgehen (echte Erstinstallation inkl. Downloads)
@@ -30,7 +31,13 @@ for a in "$@"; do
         --keep) KEEP=1 ;;
         --cold) COLD=1 ;;
         --no-wake) WAKE=0 ;;
-        xtts|f5|moss|pocket|pocket-6|qwen-0.6b|qwen-1.7b|omnivoice|omnivoice-8|omnivoice-32) ENGINES+=("$a") ;;  # pocket-6 = Pocket, 6 Layer; omnivoice-8/-32 = OmniVoice mit 8/32 Schritten
+        # pocket-6 = Pocket, 6 Layer; omnivoice-8/-32 = OmniVoice mit 8/32 Schritten;
+        # "+variante" (z. B. xtts+native) prüft windows-test-all.ps1
+        xtts*|f5*|moss*|pocket*|qwen-0.6b*|qwen-1.7b*|omnivoice*)
+            case "${a%%+*}" in
+                xtts|f5|moss|pocket|pocket-6|qwen-0.6b|qwen-1.7b|omnivoice|omnivoice-8|omnivoice-32) ENGINES+=("$a") ;;
+                *) echo "Unbekannte Engine: $a" >&2; exit 2 ;;
+            esac ;;
         all) ALL=1 ;;   # die Liste aller Engines steht nur in windows-test-all.ps1
         -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "Unbekanntes Argument: $a" >&2; exit 2 ;;

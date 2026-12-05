@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Windows test of the real install path: install_win.ps1 -> bootstrap (uv, Python,
   GPU detection, deps, weights) -> server -> /health, /samples, /tts.
@@ -19,7 +19,8 @@ param(
     [string] $ExpectDevice   = "",   # /health "device", e.g. "cuda"; empty = don't check
     [switch] $Cold,
     [string] $Extra          = "",   # further bootstrap args, space-separated (e.g. "--pocket-layers 6")
-    [string] $Label          = ""    # name in result-<label>.json and the driver's summary; default: the tag
+    [string] $Label          = "",   # name in result-<label>.json and the driver's summary; default: the tag
+    [string] $EnvVars        = ""    # NAME=value;NAME=value set for the wrapper process (settings variants)
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,10 +59,28 @@ if ($Cold) {
 }
 
 $tag    = if ($Extra) { "$Backend" + ($Extra -replace '[^A-Za-z0-9]+', '_') } else { $Backend }
-if (-not $Label) { $Label = $tag }
-$result = [ordered]@{ label = $Label; backend = $Backend; extra = $Extra; gpu = $gpuText; status = "FAIL"; error = $null
-                      detected = $null; device = $null; audio = $null; cold = $null; warm = @() }
-function Save-Result { $result | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $out "result-$tag.json") }
+if ($Label) { $tag = $Label -replace '[^A-Za-z0-9.+_-]+', '_' } else { $Label = $tag }
+
+# Each run gets its own, empty MIOpen databases and kernel cache, so a variant neither profits
+# from nor pays for what an earlier one compiled; their size afterwards shows what MIOpen built.
+$miopenDir = Join-Path $repo ".windows-test-cache\miopen\$tag"
+if (Test-Path $miopenDir) { Remove-Item $miopenDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $miopenDir "db"), (Join-Path $miopenDir "cache") | Out-Null
+$env:MIOPEN_USER_DB_PATH     = Join-Path $miopenDir "db"
+$env:MIOPEN_CUSTOM_CACHE_DIR = Join-Path $miopenDir "cache"
+foreach ($pair in @($EnvVars -split ';' | Where-Object { $_ })) {
+    $name, $value = $pair -split '=', 2
+    Set-Item -Path "env:$name" -Value $value
+    Step "env $name=$value"
+}
+
+$result = [ordered]@{ label = $Label; backend = $Backend; extra = $Extra; env = $EnvVars; gpu = $gpuText; status = "FAIL"
+                      error = $null; detected = $null; device = $null; rocm_conv = $null; audio = $null; cold = $null
+                      warm = @(); miopen_mb = $null }
+function Save-Result {
+    $result.miopen_mb = [math]::Round(((Get-ChildItem $miopenDir -Recurse -File -ErrorAction SilentlyContinue |
+        Measure-Object Length -Sum).Sum) / 1MB, 1)
+    $result | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $out "result-$tag.json") }
 Save-Result
 $stdout = Join-Path $out "bootstrap-$tag.ndjson"
 $stderr = Join-Path $out "bootstrap-$tag.err.log"
@@ -117,6 +136,7 @@ try {
     $health | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $out "health-$tag.json")
 
     $result.device = $health.device
+    $result.rocm_conv = $health.rocm_conv
     $det = $null
     $detFile = Join-Path $wrapper ".state\detection.json"
     if (Test-Path $detFile) {
@@ -130,6 +150,9 @@ try {
     }
     if ($ExpectDevice -and $health.device -ne $ExpectDevice) {
         Fail "/health device is '$($health.device)', expected '$ExpectDevice'"
+    }
+    if ($health.backend -eq "rocm_win" -and $Extra -match '--rocm-conv\s+(\S+)' -and $health.rocm_conv -ne $Matches[1]) {
+        Fail "/health rocm_conv is '$($health.rocm_conv)', expected '$($Matches[1])'"
     }
     if ($health.tts_backend -ne $Backend) { Fail "/health tts_backend is '$($health.tts_backend)', expected '$Backend'" }
     if ($Backend -eq "omnivoice") {
@@ -178,12 +201,14 @@ try {
     if ($seconds -lt 0.5) { Fail "audio too short ($seconds s)" }
 
     # Warm requests, same voice: the first one pays for lazy init and the voice's
-    # conditioning (cached afterwards). The engine logs first/rtf/parts per
-    # request ("tts request done") into the NDJSON log copied to windows-test-out.
-    Step "POST /tts x2 (warm, same voice)"
-    foreach ($text in @("Hört mir gut zu, denn ich sage es nur einmal.",
-                        "Hinter dem Wasserfall liegt ein Gang, der tief unter den Berg führt. Folgt immer dem kalten Luftzug und rührt nichts an, was glänzt.")) {
-        $warm = @{ sample = $sample; text = $text; language = "de"; format = "wav" } | ConvertTo-Json
+    # conditioning (cached afterwards). The long line comes twice: the repeat shows the
+    # steady state once every tensor shape of that line has been seen. The engine logs
+    # first/rtf/parts per request ("tts request done") into the NDJSON log copied to windows-test-out.
+    Step "POST /tts x3 (warm, same voice, the last one repeats the second)"
+    $long = "Hinter dem Wasserfall liegt ein Gang, der tief unter den Berg führt. Folgt immer dem kalten Luftzug und rührt nichts an, was glänzt."
+    foreach ($text in @("Hört mir gut zu, denn ich sage es nur einmal.", $long, $long)) {
+        # no_cache: the repeat must be generated again, not answered by the response cache.
+        $warm = @{ sample = $sample; text = $text; language = "de"; format = "wav"; no_cache = $true } | ConvertTo-Json
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $r = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "$base/tts" -ContentType "application/json; charset=utf-8" `
             -Body ([Text.Encoding]::UTF8.GetBytes($warm)) -TimeoutSec 1800

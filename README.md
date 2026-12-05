@@ -272,6 +272,9 @@ one with `HSA_OVERRIDE_GFX_VERSION` (commented out in the compose file).
 bootstrap reads the display-adapter name and, if it matches AMD's supported hardware (Radeon 9000
 series and select 7000 — the pattern lives in `rocm_windows.gpu_pattern`), installs the ROCm stack
 instead of the DirectML fallback. Nothing to configure; `/health` reports what was chosen.
+`rocm_conv` (`F5W_ROCM_CONV`) chooses who runs convolutions there: `miopen` (default), `miopen-benchmark`
+or `native` (MIOpen off, torch's own GEMM path). It is a speed setting under evaluation and has no
+effect outside native Windows ROCm.
 
 Three things about that path are unlike every other backend, all of them AMD's doing:
 

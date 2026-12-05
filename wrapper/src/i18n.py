@@ -205,6 +205,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "fr": "omnivoice_steps doit être un nombre entier de {min} à {max}, reçu : '{value}'. Choisissez 8, 16 ou 32.",
         "ja": "omnivoice_steps は {min} から {max} までの整数である必要があります（指定値: '{value}'）。8、16、32 のいずれかを選んでください。",
     },
+    "config.rocm_conv_invalid": {
+        "en": "rocm_conv must be one of {modes}, got '{value}'.",
+        "de": "rocm_conv muss einer dieser Werte sein: {modes}, erhalten: '{value}'.",
+        "fr": "rocm_conv doit valoir l'une de ces valeurs : {modes}, reçu : '{value}'.",
+        "ja": "rocm_conv は {modes} のいずれかである必要があります（指定値: '{value}'）。",
+    },
     # ------------------------------------------------------- bootstrap steps
     "step.uv_present": {
         "en": "uv present", "de": "uv vorhanden", "fr": "uv présent", "ja": "uv は導入済み",
@@ -334,6 +340,12 @@ MESSAGES: dict[str, dict[str, str]] = {
         "de": "{name} kennt keinen speed-Parameter — der Wert wird ignoriert",
         "fr": "{name} n'a pas de paramètre speed — la valeur est ignorée",
         "ja": "{name} には speed パラメーターがありません — 値は無視されます",
+    },
+    "engine.rocm_conv": {
+        "en": "ROCm convolutions: {mode}",
+        "de": "ROCm-Faltungen: {mode}",
+        "fr": "Convolutions ROCm : {mode}",
+        "ja": "ROCm の畳み込み: {mode}",
     },
     "engine.device_fallback": {
         "en": "{device}/{backend}: {reason}; worker {worker} falls back to the CPU",

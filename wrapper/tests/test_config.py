@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from src import i18n
-from src.config import Config, load_config, omnivoice_steps_reason
+from src.config import Config, load_config, omnivoice_steps_reason, rocm_conv_reason
 
 
 def _write_cfg(tmp_path: Path, **over) -> Path:
@@ -186,3 +186,22 @@ def test_omnivoice_steps_reason_refuses(value, _english):
 @pytest.mark.parametrize("value", [4, 16, 64])
 def test_omnivoice_steps_reason_accepts(value):
     assert omnivoice_steps_reason(Config(omnivoice_steps=value)) is None
+
+
+def test_rocm_conv_defaults_to_miopen_and_is_settable_by_env_and_cli(tmp_path):
+    missing = tmp_path / "none.json"
+    assert load_config([], config_path=missing, env={}).rocm_conv == "miopen"
+    assert load_config([], config_path=missing, env={"F5W_ROCM_CONV": "native"}).rocm_conv == "native"
+    assert load_config(["--rocm-conv", "miopen-benchmark"], config_path=missing, env={}).rocm_conv == "miopen-benchmark"
+
+
+@pytest.mark.parametrize("mode", ["miopen", "miopen-benchmark", "native"])
+def test_rocm_conv_reason_accepts_the_known_modes(mode):
+    assert rocm_conv_reason(Config(rocm_conv=mode)) is None
+
+
+@pytest.mark.parametrize("mode", ["", "Native", "fast"])
+def test_rocm_conv_reason_names_the_bad_value_and_the_modes(mode):
+    reason = rocm_conv_reason(Config(rocm_conv=mode))
+    assert reason.key == "config.rocm_conv_invalid"
+    assert f"'{mode}'" in str(reason) and "miopen, miopen-benchmark, native" in str(reason)
