@@ -32,6 +32,12 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   „nur Fehler“ (`chunk_length_s is very experimental`, Logits-Processor, `clean_up_tokenization_spaces`,
   `torch_dtype`, HF_TOKEN-Hinweis), danach altes Level zurück. Qwen ruft Whisper je Stimme OHNE `.txt`
   EINMAL (Sidecar wird geschrieben); die erste solche Zeile zahlt das Laden von Whisper (live ~10 s).
+  **Leerlauf-Freigabe (2026-12-05):** die EIGENE Pipeline wird nach `IDLE_RELEASE_SECONDS` (60 s)
+  ohne Aufruf verworfen + `torch.cuda.empty_cache()` (Timer-Thread, Generationszähler: ein Timer, der
+  während eines späteren Aufrufs feuert, ist veraltet und gibt nichts frei; Modul-Lock, weil auch der
+  Sidecar-Rückfall aus einem Worker-Thread kommt). Grund: ~1,5 GB VRAM, nur stoßweise gebraucht
+  (Spielstimmen-Ranking, neue Stimme ohne `.txt`). Live unter OmniVoice: Prozess 4,34 → 2,49 GB,
+  Neuladen 1,7 s statt 0,37 s warm. F5s Pipeline bleibt (gehört F5, braucht sie selbst).
 - **`POST /speaker-embedding`** (2026-11-15, Plan `echokraut/docs/plans/game-voice-reference.md` §11.3):
   Audio rein (wie `/asr-check`), L2-normierter Sprechervektor raus, nichts gespeichert. Worker-Protokoll
   optional: `speaker_encoder` (Name des Vektorraums) + `speaker_embedding(audio, sr)`. **Qwen**:

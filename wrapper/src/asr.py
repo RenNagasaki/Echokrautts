@@ -19,14 +19,23 @@ The ``transformers`` pipeline takes a raw array (``{"raw": …, "sampling_rate":
 and resamples it itself — no file, unlike ``F5TTSWorker.transcribe``, which goes
 through F5's temp-WAV preprocessing and must therefore never see game audio.
 
-Neither pipeline is thread-safe; the server serialises calls (``asyncio.Lock``),
-so this module does not lock.
+Neither pipeline is thread-safe; the server serialises /asr-check calls
+(``asyncio.Lock``). Our own pipeline is additionally guarded by a lock because the
+sample service's ref-text fallback and the idle release can reach it from other
+threads.
+
+Our own pipeline is released after ``IDLE_RELEASE_SECONDS`` without a call: it
+costs ~1.5 GB of VRAM (measured under OmniVoice, 2026-12-05) and is only needed in
+bursts (a game-voice ranking run, a new sample without sidecar). F5's pipeline
+stays: F5 owns it and needs it for its own ref-text fallback.
 """
 
 from __future__ import annotations
 
 import contextlib
+import gc
 import importlib
+import threading
 from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
@@ -36,7 +45,14 @@ PcmTranscriber = Callable[[np.ndarray, int, Optional[str]], str]
 
 WHISPER_MODEL = "openai/whisper-large-v3-turbo"  # same as F5-TTS
 
+IDLE_RELEASE_SECONDS = 60.0
+
 _own_pipeline: Any = None
+_pipeline_lock = threading.Lock()
+# Bumped on every call: a release timer armed before a later call is stale.
+_release_generation = 0
+_release_timer: Any = None
+_timer_factory: Callable[..., Any] = threading.Timer
 
 # Libraries whose warnings Whisper triggers on every build/call and that mean
 # nothing to a user: transformers (`torch_dtype` deprecated, "chunk_length_s is
@@ -92,16 +108,63 @@ def _build_pipeline(factory: Optional[Callable] = None, torch_module: Any = None
 
 def _own_transcribe(payload: dict, language: Optional[str]) -> str:
     global _own_pipeline
-    if _own_pipeline is None:
-        _own_pipeline = _build_pipeline()
     generate_kwargs = {"task": "transcribe"}
     if language:
         generate_kwargs["language"] = language
-    result = _own_pipeline(
-        payload, chunk_length_s=30, batch_size=128,
-        generate_kwargs=generate_kwargs, return_timestamps=False,
-    )
+    with _pipeline_lock:
+        _cancel_release()
+        try:
+            if _own_pipeline is None:
+                _own_pipeline = _build_pipeline()
+            result = _own_pipeline(
+                payload, chunk_length_s=30, batch_size=128,
+                generate_kwargs=generate_kwargs, return_timestamps=False,
+            )
+        finally:
+            _schedule_release()
     return str(result.get("text", "") if isinstance(result, dict) else result)
+
+
+def _cancel_release() -> None:
+    global _release_generation, _release_timer
+    _release_generation += 1
+    if _release_timer is not None:
+        _release_timer.cancel()
+        _release_timer = None
+
+
+def _schedule_release() -> None:
+    global _release_timer
+    if _own_pipeline is None:
+        return
+    generation = _release_generation
+    timer = _timer_factory(IDLE_RELEASE_SECONDS, release_own_pipeline, args=(generation,))
+    timer.daemon = True
+    _release_timer = timer
+    timer.start()
+
+
+def release_own_pipeline(generation: Optional[int] = None) -> bool:
+    """Drop our Whisper and give its VRAM back; True when one was dropped.
+    With ``generation``, only if no call happened since that timer was armed."""
+    global _own_pipeline, _release_timer
+    with _pipeline_lock:
+        if _own_pipeline is None or (generation is not None and generation != _release_generation):
+            return False
+        _own_pipeline = None
+        _release_timer = None
+    _release_device_memory()
+    return True
+
+
+def _release_device_memory() -> None:
+    gc.collect()
+    try:
+        import torch  # lazy
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def whisper_transcribe(audio: np.ndarray, sample_rate: int, language: Optional[str] = None) -> str:

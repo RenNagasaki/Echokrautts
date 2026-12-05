@@ -9,9 +9,89 @@ import pytest
 from src import asr
 
 
+class _FakeTimer:
+    def __init__(self, interval, fn, args=()):
+        self.interval, self.fn, self.args = interval, fn, args
+        self.started = self.cancelled = False
+        self.daemon = False
+
+    def start(self):
+        self.started = True
+
+    def cancel(self):
+        self.cancelled = True
+
+    def fire(self):
+        return self.fn(*self.args)
+
+
 @pytest.fixture(autouse=True)
 def _fresh_pipeline(monkeypatch):
     monkeypatch.setattr(asr, "_own_pipeline", None)
+    monkeypatch.setattr(asr, "_release_timer", None)
+    monkeypatch.setattr(asr, "_release_generation", 0)
+    timers = []
+    monkeypatch.setattr(asr, "_timer_factory", lambda *a, **k: timers.append(_FakeTimer(*a, **k)) or timers[-1])
+    freed = []
+    monkeypatch.setattr(asr, "_release_device_memory", lambda: freed.append(1))
+    return types.SimpleNamespace(timers=timers, freed=freed)
+
+
+@pytest.fixture
+def own_whisper(monkeypatch):
+    built = []
+    monkeypatch.setattr(asr, "_f5_transcribe", lambda: None)
+    monkeypatch.setattr(asr, "_build_pipeline", lambda: built.append(1) or (lambda p, **k: {"text": "x"}))
+    return built
+
+
+def test_own_whisper_is_released_after_the_idle_time(_fresh_pipeline, own_whisper):
+    asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    (timer,) = _fresh_pipeline.timers
+    assert timer.started and timer.daemon and timer.interval == asr.IDLE_RELEASE_SECONDS
+    assert timer.fire() is True
+    assert asr._own_pipeline is None and _fresh_pipeline.freed == [1]
+    asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    assert own_whisper == [1, 1], "the next call builds it again"
+
+
+def test_a_call_restarts_the_idle_time(_fresh_pipeline, own_whisper):
+    asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    first, second = _fresh_pipeline.timers
+    assert first.cancelled and not second.cancelled
+    assert first.fire() is False, "a timer that already fired while a later call waited is stale"
+    assert asr._own_pipeline is not None and _fresh_pipeline.freed == []
+    assert second.fire() is True
+    assert own_whisper == [1]
+
+
+def test_a_failing_call_still_arms_the_release(_fresh_pipeline, monkeypatch):
+    monkeypatch.setattr(asr, "_f5_transcribe", lambda: None)
+
+    def broken(p, **k):
+        raise RuntimeError("cuda oom")
+
+    monkeypatch.setattr(asr, "_build_pipeline", lambda: broken)
+    with pytest.raises(RuntimeError):
+        asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    (timer,) = _fresh_pipeline.timers
+    assert timer.fire() is True and asr._own_pipeline is None
+
+
+def test_a_failed_build_arms_nothing(_fresh_pipeline, monkeypatch):
+    monkeypatch.setattr(asr, "_f5_transcribe", lambda: None)
+    monkeypatch.setattr(asr, "_build_pipeline", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    assert _fresh_pipeline.timers == []
+
+
+def test_f5s_pipeline_is_never_released(_fresh_pipeline, monkeypatch):
+    monkeypatch.setattr(asr, "_f5_transcribe", lambda: lambda p, language: "hallo")
+    asr.whisper_transcribe(np.zeros(8), 16000, "de")
+    assert _fresh_pipeline.timers == []
+    assert asr.release_own_pipeline() is False and _fresh_pipeline.freed == []
 
 
 def test_uses_f5s_pipeline_when_f5_is_installed(monkeypatch):

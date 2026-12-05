@@ -23,17 +23,30 @@ class _FakeModel:
         self.dtype = dtype
         self.sampling_rate = sampling_rate
         self.encodes = []
+        self.encodes_with_grad = []
         self.calls = []
         self._output = output if output is not None else np.ones((1, 6), dtype=np.float64)
 
     def create_voice_clone_prompt(self, ref_audio, ref_text):
         audio, sr = ref_audio
         self.encodes.append({"shape": tuple(audio.shape), "dtype": audio.dtype, "sr": sr, "text": ref_text})
+        self.encodes_with_grad.append(_GRAD["enabled"])
         return f"prompt-{len(self.encodes)}"
 
     def generate(self, **kw):
         self.calls.append(kw)
         return [self._output]
+
+
+_GRAD = {"enabled": True}
+
+
+class _NoGrad:
+    def __enter__(self):
+        self._saved, _GRAD["enabled"] = _GRAD["enabled"], False
+
+    def __exit__(self, *exc):
+        _GRAD["enabled"] = self._saved
 
 
 def _worker(config=None, keep_priming=False, **model_kw):
@@ -66,7 +79,7 @@ def _fake_torch(monkeypatch):
         resampled.append((src, dst))
         return types.SimpleNamespace(numpy=lambda: np.zeros(len(arr) * dst // src, dtype=np.float32))
 
-    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(from_numpy=lambda a: a))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(from_numpy=lambda a: a, no_grad=_NoGrad))
     monkeypatch.setitem(
         sys.modules, "torchaudio", types.SimpleNamespace(functional=types.SimpleNamespace(resample=resample))
     )
@@ -173,6 +186,17 @@ def test_the_prompt_gets_a_1xn_float32_tensor_at_the_file_rate(sample):
     worker, model = _worker()
     worker.infer(str(sample), "  Hallo Welt. ", "Satz.", 32, 1.0, "de")
     assert model.encodes == [{"shape": (1, 2205), "dtype": np.float32, "sr": 22050, "text": "Hallo Welt."}]
+
+
+def test_a_voice_prompt_is_encoded_without_autograd(sample):
+    # The library encodes with autograd on: the acoustic encoder then kept ~2.7 GB
+    # of activations per new voice (RTX 5090, 2026-12-05).
+    worker, model = _worker(keep_priming=True)
+    worker.infer(str(sample), "Hallo Welt.", "Satz.", 32, 1.0, "de")
+    inline = InlineReference(voice_id="abc", audio=np.zeros(1200, dtype=np.float32), text="Spieltext.")
+    worker.infer(inline, "", "Satz.", 32, 1.0, "de")
+    assert model.encodes_with_grad == [False, False, False]
+    assert _GRAD["enabled"] is True
 
 
 def test_an_inline_reference_uses_its_text_and_voice_id():

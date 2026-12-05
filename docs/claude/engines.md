@@ -162,7 +162,22 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
 - **Kaltstart:** erster `create_voice_clone_prompt` UND erstes `generate` je ~16 s → `_prime` macht
   beides (Rausch-Prompt + 8-Schritt-Erzeugung). Eine **stumme** Referenz lehnt die Bibliothek ab
   („empty after silence removal“) → `self_test` nutzt Rauschen, nicht `selftest.run`.
-- fp16 (bf16 gleich gut, 0,8 GB mehr VRAM); Spitze ~3,6 GB, + 1,5 GB wenn Whisper für fehlende
-  Sidecars läuft. `import omnivoice` gibt vier pydub-`SyntaxWarning`s → beim Import unterdrückt.
+- fp16 (bf16 gleich gut, 0,8 GB mehr VRAM). `import omnivoice` gibt vier pydub-`SyntaxWarning`s →
+  beim Import unterdrückt.
+- **VRAM (gemessen 2026-12-05, RTX 5090, Windows, Spiel läuft):** Gewichte LLM 1,11 GB fp16, Audio-
+  Tokenizer 0,75 GB **fp32** (davon nur zum Kodieren: HuBERT 0,35, akustischer Encoder 0,19, Semantik-
+  Encoder 0,05, `decoder_semantic` 0,06 = nur Training; zum Dekodieren: `acoustic_decoder` 0,08 +
+  Quantisierer). CUDA-Kontext ~0,4 GB. Prozess (WDDM-Zähler „GPU Process Memory“) nach dem Start
+  2,6 GB, mit 7 Stimmen und Zeilen bis 775 Zeichen **3,1 GB**; Erzeugen braucht nur +0,1–0,3 GB über
+  den Gewichten, fast unabhängig von der Textlänge (65 → 387 Zeichen: 2,02 → 2,20 GB alloziert) →
+  `max_chars_per_chunk` zu senken bringt nichts. **Kodieren MUSS unter `torch.no_grad()`:**
+  `create_voice_clone_prompt` der Bibliothek läuft mit Autograd, der akustische Encoder hielt ~2,7 GB
+  Aktivierungen je neuer Stimme, der Allokator behielt sie (Prozess 6,8 GB). Mit `no_grad` sind die
+  Codes aller 7 Referenzen bitgleich. Whisper (`asr.py`, Sidecar-Rückfall und `/asr-check`) kommt
+  beim ersten Gebrauch dazu: +1,5 GB alloziert, Prozess dann 4,3–4,9 GB; nach 60 s ohne Aufruf
+  wieder frei (`asr.IDLE_RELEASE_SECONDS`, `docs/claude/http-api.md`), Prozess dann 2,5 GB.
+  `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` wirkt unter Windows nicht (torch-Warnung „not
+  supported on this platform“, Zahlen identisch). Encoder auf die CPU: Kodieren 0,66 s statt 0,06 s,
+  aber nur 90 % gleiche Codes; zurückgestellt.
 - Lizenzen: Code Apache-2.0, Gewichte „CC-BY-NC“ (ohne Version), Audio-Tokenizer Boson Higgs Audio 2
   Community License (Llama-3-basiert, Namensnennung + 100.000-Nutzer-Grenze) → `THIRD_PARTY_LICENSES.md`.

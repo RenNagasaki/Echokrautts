@@ -122,7 +122,10 @@ class OmniVoiceWorker:
         import torch  # lazy
 
         audio = np.ascontiguousarray(np.asarray(audio, dtype=np.float32).reshape(1, -1))
-        return self._model.create_voice_clone_prompt(ref_audio=(torch.from_numpy(audio), int(sr)), ref_text=ref_text)
+        # The library encodes with autograd on: the acoustic encoder then held ~2.7 GB
+        # of activations per new voice and the allocator kept them (6.8 GB process).
+        with torch.no_grad():
+            return self._model.create_voice_clone_prompt(ref_audio=(torch.from_numpy(audio), int(sr)), ref_text=ref_text)
 
     # ---------------------------------------------------------- protocol
     def infer(
