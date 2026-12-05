@@ -31,7 +31,7 @@ a different Python it is dead weight the interpreter ignores. It is left out.
 
 ``--amd-test-kit`` writes ``wrapper/EchokrauTTS-AMD-Test.zip`` instead: the
 same wrapper files under ``wrapper/``, plus ``tools/windows-test.ps1``,
-``tools/windows-test-all.ps1`` and ``AMD-Test.bat`` at the root. A tester
+``tools/windows-test-all.ps1``, ``tools/windows-test-env.py`` and ``AMD-Test.bat`` at the root. A tester
 extracts it anywhere, double-clicks the batch file and sends back the
 ``test-result.zip`` it leaves next to it. It is never a release asset.
 """
@@ -55,6 +55,7 @@ TEST_KIT_EXTRAS = {
     "AMD-Test.bat": "tools/AMD-Test.bat",
     "tools/windows-test.ps1": "tools/windows-test.ps1",
     "tools/windows-test-all.ps1": "tools/windows-test-all.ps1",
+    "tools/windows-test-env.py": "tools/windows-test-env.py",
 }
 
 # Fixed timestamp for every entry so two builds of the same sources produce a

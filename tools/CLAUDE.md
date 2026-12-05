@@ -53,6 +53,15 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). `tools/pocket-mirror.py`: sieh
   Informationen → Trotzdem ausführen“) und schickt die `test-result.zip` zurück, die danach neben der
   Bat liegt (Logs, `detection.json`, `/health`, WAVs, `result-*.json`; der Explorer öffnet sich dort).
   Die Bat ruft `windows-test-all.ps1 -ExpectBackend rocm_win -Pack`. Kein ssh, kein Python vorausgesetzt.
+- **Inhalt von `test-result.zip` (für die Auswertung reicht diese eine Datei):** je Engine die Dateien oben,
+  dazu `console.log` (alles aus dem Fenster, per `Start-Transcript`; die Engine-Prozesse laufen durch
+  `| Out-Host`, sonst fehlte ihre Ausgabe), `system.txt` (OS, CPU, RAM, je GPU VRAM/Treiber/Adrenalin
+  aus dem Registry-Zweig der Anzeigeklasse, weil `Win32_VideoController.AdapterRAM` bei 4 GB kappt) und
+  `packages-<venv>.txt` (`tools/windows-test-env.py` mit dem Python jeder venv: torch-Version, HIP/CUDA,
+  `torch.distributed`, sichtbare GPUs, alle Pakete; ein Datei-Skript statt `python -c`, weil PS 5.1
+  doppelte Anführungszeichen an native Programme verstümmelt). Das Zip wird **nach jeder Engine neu
+  geschrieben**, also bleibt bei einem Abbruch der Stand bis dahin; die Bat sagt das dem Tester und auch,
+  dass Pfade in den Logs seinen Windows-Benutzernamen enthalten können.
   Am 2026-12-05 auf dem NVIDIA-PC frisch entpackt mit `-ExpectBackend cuda -Engines f5,moss -Pack`
   geprüft: beide OK, `test-result.zip` 210 KB.
 - **Eigener AMD-Rechner per ssh:** `tools/windows-test.sh --amd`, derselbe Ablauf auf einem **AMD-Windows-Rechner** (natives ROCm, `rocm_win`): Host `$AMD_PC`

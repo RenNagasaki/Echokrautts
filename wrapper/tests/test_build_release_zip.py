@@ -28,12 +28,16 @@ SCRIPT = REPO_ROOT / "build-release-zip.py"
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git on PATH")
 
 
-def _load_builder():
-    spec = importlib.util.spec_from_file_location("build_release_zip_under_test", SCRIPT)
+def _load_script(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _load_builder():
+    return _load_script(SCRIPT, "build_release_zip_under_test")
 
 
 @pytest.fixture(scope="module")
@@ -194,6 +198,7 @@ def test_kit_puts_wrapper_and_tools_side_by_side(kit):
     assert "wrapper/src/torch_compat.py" in names
     assert "tools/windows-test.ps1" in names
     assert "tools/windows-test-all.ps1" in names
+    assert "tools/windows-test-env.py" in names
     assert "AMD-Test.bat" in names
     assert not [n for n in names if not n.startswith(("wrapper/", "tools/")) and n != "AMD-Test.bat"]
 
@@ -215,3 +220,22 @@ def test_kit_leaves_developer_notes_and_build_dirt_out(kit):
         assert name.rsplit("/", 1)[-1] != "CLAUDE.md", name
         assert "__pycache__" not in name, name
         assert not name.endswith(".zip"), name
+
+
+def _load_env_probe():
+    return _load_script(REPO_ROOT / "tools" / "windows-test-env.py", "windows_test_env_under_test")
+
+
+def test_env_probe_lists_installed_packages_with_versions():
+    """packages-<venv>.txt is how a tester's torch/transformers versions reach the evaluation."""
+    import importlib.metadata
+
+    report = _load_env_probe().report()
+    assert f"pytest=={importlib.metadata.version('pytest')}" in report.splitlines()
+
+
+def test_env_probe_reports_a_torch_import_failure_instead_of_raising(monkeypatch):
+    """A venv whose torch does not import is the case the report exists for."""
+    monkeypatch.setitem(sys.modules, "torch", None)
+    lines = _load_env_probe().torch_report()
+    assert lines == ["torch: import failed: ModuleNotFoundError: import of torch halted; None in sys.modules"]
