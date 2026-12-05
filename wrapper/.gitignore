@@ -24,3 +24,4 @@ samples/*
 
 # Build artifact produced by the host packaging step, never versioned.
 EchokrauTTS.zip
+EchokrauTTS-AMD-Test.zip

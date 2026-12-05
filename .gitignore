@@ -12,3 +12,4 @@
 # Python bytecode from tooling run at the repo root (e.g. the release
 # builder imported by its tests). The wrapper has its own .gitignore.
 __pycache__/
+/test-result.zip

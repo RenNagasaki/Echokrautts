@@ -43,12 +43,14 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 | HuggingFace-Cache (`src/hfcache.py`: Cache-Ort, Symlink-Race, Xet-Warnung) | `docs/claude/hfcache.md` |
 | Bootstrap: Installation, Lazy-Install, venv-Gruppen, Marker, Instanz-Lock, Download-Fortschritt | `wrapper/bootstrap/CLAUDE.md` |
 | Docker-Image + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
-| Windows-Test vom Mac, Pocket-Mirror | `tools/CLAUDE.md` |
+| Windows-Test vom Mac (auch `--amd` für rocm_win, alle Engines), Pocket-Mirror | `tools/CLAUDE.md` |
 | Release-Testplan (Wrapper + Installer + Plugin, je Release) | Plugin-Repo `docs/pre-release-ingame-checklist.md` › „🎯 Release-Testplan“ |
 
 ## Release-Asset bauen (`build-release-zip.py`, Repo-Root)
 - `python build-release-zip.py` schreibt **`wrapper/EchokrauTTS.zip`** (gitignored); Release danach
   von Hand auf GitHub anlegen und die Datei hochladen. `--list` zeigt nur, was hineinkäme.
+  `--amd-test-kit` schreibt stattdessen das Doppelklick-Testpaket für AMD-Tester
+  (`wrapper/EchokrauTTS-AMD-Test.zip`, nie ein Release-Asset; siehe `tools/CLAUDE.md` › AMD-Test).
 - **`build-release-zip.bat` im Repo-Root ist der Doppelklick-Weg** (Argumente werden durchgereicht, also
   auch `build-release-zip.bat --list`). Sie sucht den Interpreter, statt `python` anzunehmen:
   Test-venv → `py -3` → `python` → `uv run --no-project python`. Grund: auf Windows ist `python` häufig

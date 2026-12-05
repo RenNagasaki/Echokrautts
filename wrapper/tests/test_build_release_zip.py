@@ -138,15 +138,16 @@ def test_an_untracked_group_venv_never_lands_in_the_zip(builder, tmp_path, venv)
     assert [f for f in files if f.startswith(venv + "/")] == []
 
 
-def test_build_is_reproducible(builder, tmp_path):
-    """Two builds of the same sources must be byte-identical.
+@pytest.mark.parametrize("build", ["build", "build_test_kit"])
+def test_build_is_reproducible(builder, tmp_path, build):
+    """Two builds of the same sources must be byte-identical (release and test kit).
 
     Otherwise 'has the package actually changed?' cannot be answered by
     comparing two files, which is the only cheap check a human release does.
     """
     try:
-        first = builder.build(tmp_path / "one.zip").read_bytes()
-        second = builder.build(tmp_path / "two.zip").read_bytes()
+        first = getattr(builder, build)(tmp_path / "one.zip").read_bytes()
+        second = getattr(builder, build)(tmp_path / "two.zip").read_bytes()
     except (subprocess.CalledProcessError, FileNotFoundError):
         pytest.skip("needs a git checkout with git on PATH")
     assert first == second
@@ -167,3 +168,50 @@ def test_developer_notes_stay_out(archive):
     """The per-directory CLAUDE.md files are for development, not for users."""
     assert not any(n.rsplit("/", 1)[-1] == "CLAUDE.md" for n in archive["names"])
     assert "src/engine.py" in archive["names"]
+
+
+def test_release_archive_carries_no_test_kit_files(archive):
+    """The tester kit is a separate archive; release users get no test runner."""
+    assert "AMD-Test.bat" not in archive["names"]
+    assert not any(n.startswith("tools/") for n in archive["names"])
+
+
+@pytest.fixture(scope="module")
+def kit(builder, tmp_path_factory):
+    try:
+        out = builder.build_test_kit(tmp_path_factory.mktemp("kit") / "EchokrauTTS-AMD-Test.zip")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pytest.skip("needs a git checkout with git on PATH")
+    with zipfile.ZipFile(out) as zf:
+        yield {"names": zf.namelist(), "zip": zf}
+
+
+def test_kit_puts_wrapper_and_tools_side_by_side(kit):
+    """windows-test.ps1 finds the wrapper as <root>/wrapper next to <root>/tools."""
+    names = kit["names"]
+    assert "wrapper/bootstrap/bootstrap.py" in names
+    assert "wrapper/bootstrap/install_win.ps1" in names
+    assert "wrapper/src/torch_compat.py" in names
+    assert "tools/windows-test.ps1" in names
+    assert "tools/windows-test-all.ps1" in names
+    assert "AMD-Test.bat" in names
+    assert not [n for n in names if not n.startswith(("wrapper/", "tools/")) and n != "AMD-Test.bat"]
+
+
+def test_kit_batch_file_has_crlf_and_runs_the_runner_for_rocm_win(kit):
+    """A double-clicked batch file with LF endings can fail as 'window flashed, nothing happened'."""
+    bat = kit["zip"].read("AMD-Test.bat")
+    assert b"\n" not in bat.replace(b"\r\n", b"")
+    assert b'"%~dp0tools\\windows-test-all.ps1" -ExpectBackend rocm_win -Pack' in bat
+
+
+def test_kit_powershell_runners_are_ascii(kit):
+    """Windows PowerShell 5.1 reads a BOM-less script as ANSI, so non-ASCII text would be mangled."""
+    kit["zip"].read("tools/windows-test-all.ps1").decode("ascii")
+
+
+def test_kit_leaves_developer_notes_and_build_dirt_out(kit):
+    for name in kit["names"]:
+        assert name.rsplit("/", 1)[-1] != "CLAUDE.md", name
+        assert "__pycache__" not in name, name
+        assert not name.endswith(".zip"), name

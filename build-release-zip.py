@@ -28,6 +28,12 @@ The 0.0.0.4 asset did contain ``__pycache__`` directories with compiled 3.12
 bytecode. That is build dirt, not structure: it is ~180 KB of the 226 KB
 archive, it is stale the moment a source file changes, and on a machine running
 a different Python it is dead weight the interpreter ignores. It is left out.
+
+``--amd-test-kit`` writes ``wrapper/EchokrauTTS-AMD-Test.zip`` instead: the
+same wrapper files under ``wrapper/``, plus ``tools/windows-test.ps1``,
+``tools/windows-test-all.ps1`` and ``AMD-Test.bat`` at the root. A tester
+extracts it anywhere, double-clicks the batch file and sends back the
+``test-result.zip`` it leaves next to it. It is never a release asset.
 """
 
 from __future__ import annotations
@@ -41,6 +47,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent
 WRAPPER_DIR = REPO_ROOT / "wrapper"
 DEFAULT_OUTPUT = WRAPPER_DIR / "EchokrauTTS.zip"
+TEST_KIT_OUTPUT = WRAPPER_DIR / "EchokrauTTS-AMD-Test.zip"
+
+# Kit entry name -> repo-relative source. The runners expect <kit>/wrapper and
+# <kit>/tools side by side, exactly as in this repo.
+TEST_KIT_EXTRAS = {
+    "AMD-Test.bat": "tools/AMD-Test.bat",
+    "tools/windows-test.ps1": "tools/windows-test.ps1",
+    "tools/windows-test-all.ps1": "tools/windows-test-all.ps1",
+}
 
 # Fixed timestamp for every entry so two builds of the same sources produce a
 # byte-identical archive. Without it the zip differs on every run and "did the
@@ -83,10 +98,25 @@ def collect_files(wrapper_dir: Path = WRAPPER_DIR) -> list[str]:
 
 
 def build(output: Path = DEFAULT_OUTPUT, wrapper_dir: Path = WRAPPER_DIR) -> Path:
-    """Write the archive and return its path."""
+    """Write the release archive and return its path."""
+    return _write_zip(output, {rel: wrapper_dir / rel for rel in _wrapper_files(wrapper_dir)})
+
+
+def build_test_kit(output: Path = TEST_KIT_OUTPUT, wrapper_dir: Path = WRAPPER_DIR) -> Path:
+    """Write the double-click AMD test kit and return its path."""
+    entries = {f"wrapper/{rel}": wrapper_dir / rel for rel in _wrapper_files(wrapper_dir)}
+    entries.update({name: wrapper_dir.parent / src for name, src in TEST_KIT_EXTRAS.items()})
+    return _write_zip(output, entries)
+
+
+def _wrapper_files(wrapper_dir: Path) -> list[str]:
     files = collect_files(wrapper_dir)
     if not files:
         raise SystemExit("build-release-zip: nothing to package — is this a git checkout?")
+    return files
+
+
+def _write_zip(output: Path, entries: dict[str, Path]) -> Path:
     output.parent.mkdir(parents=True, exist_ok=True)
     # Write to a temporary name and move it into place, so an interrupted build
     # cannot leave a half-written archive that looks like a finished one — the
@@ -94,11 +124,11 @@ def build(output: Path = DEFAULT_OUTPUT, wrapper_dir: Path = WRAPPER_DIR) -> Pat
     tmp = output.with_suffix(output.suffix + ".part")
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-            for rel in files:
-                info = zipfile.ZipInfo(rel, date_time=FIXED_TIMESTAMP)
+            for name in sorted(entries):
+                info = zipfile.ZipInfo(name, date_time=FIXED_TIMESTAMP)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
-                zf.writestr(info, (wrapper_dir / rel).read_bytes())
+                zf.writestr(info, entries[name].read_bytes())
         tmp.replace(output)
     finally:
         tmp.unlink(missing_ok=True)
@@ -114,11 +144,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--list", action="store_true", help="print what would be packaged, write nothing",
     )
+    parser.add_argument(
+        "--amd-test-kit", action="store_true",
+        help="write the double-click AMD test kit (wrapper/EchokrauTTS-AMD-Test.zip) instead",
+    )
     args = parser.parse_args(argv)
 
     if args.list:
         for rel in collect_files():
             print(rel)
+        return 0
+
+    if args.amd_test_kit:
+        output = args.output if args.output != DEFAULT_OUTPUT else TEST_KIT_OUTPUT
+        build_test_kit(output)
+        print(f"{output}: {output.stat().st_size / 1024:.0f} KB")
+        print("Next: send it to the tester: extract anywhere, double-click AMD-Test.bat, "
+              "send back test-result.zip")
         return 0
 
     output = build(args.output)

@@ -4,8 +4,8 @@
   GPU detection, deps, weights) -> server -> /health, /samples, /tts.
 
 .DESCRIPTION
-  Runs ON the Windows PC. Normally started from the Mac by tools/windows-test.sh (ssh to the
-  gaming PC, copies the working tree, one call per engine, fetches windows-test-out/ back).
+  Runs ON the Windows PC, one engine per call. Normally started by tools/windows-test-all.ps1,
+  which tools/windows-test.sh (from the Mac over ssh) and AMD-Test.bat (the tester kit) both run.
   The first call installs into wrapper/ (.uv/.venv/.state/models); later calls in the same
   folder reuse that install. -Cold also points uv's wheel cache into the folder.
 
@@ -13,12 +13,13 @@
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet("xtts", "f5", "moss", "pocket", "qwen-0.6b", "qwen-1.7b", "omnivoice")] [string] $Backend,
-    [int]    $Port           = 8765,
+    [int]    $Port           = 18765,  # not 8765: that is the Echokraut plugin's own wrapper
     [int]    $ReadyMinutes   = 120,
     [string] $ExpectBackend  = "",   # detection.json "backend", e.g. "cuda"; empty = don't check
     [string] $ExpectDevice   = "",   # /health "device", e.g. "cuda"; empty = don't check
     [switch] $Cold,
-    [string] $Extra          = ""    # further bootstrap args, space-separated (e.g. "--pocket-layers 6")
+    [string] $Extra          = "",   # further bootstrap args, space-separated (e.g. "--pocket-layers 6")
+    [string] $Label          = ""    # name in result-<label>.json and the driver's summary; default: the tag
 )
 
 $ErrorActionPreference = "Stop"
@@ -38,7 +39,10 @@ Add-Type -Namespace Ci -Name Power -MemberDefinition @'
 
 Step "Environment"
 Get-PSDrive -PSProvider FileSystem | Format-Table -AutoSize Name, @{n="FreeGB";e={[math]::Round($_.Free/1GB,1)}}
-try { nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv } catch { Write-Host "nvidia-smi not available" }
+$gpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.Name -notmatch 'Basic Display|Remote' })
+$gpus | Format-Table -AutoSize Name, DriverVersion
+if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv }
+$gpuText = ($gpus | ForEach-Object { "$($_.Name) (driver $($_.DriverVersion))" }) -join "; "
 
 # uv's managed Python must live in a folder this (elevated, ssh) process created itself: uv links
 # cpython-3.11-… as a junction, and Windows refuses to let an elevated process traverse a junction a
@@ -54,8 +58,37 @@ if ($Cold) {
 }
 
 $tag    = if ($Extra) { "$Backend" + ($Extra -replace '[^A-Za-z0-9]+', '_') } else { $Backend }
+if (-not $Label) { $Label = $tag }
+$result = [ordered]@{ label = $Label; backend = $Backend; extra = $Extra; gpu = $gpuText; status = "FAIL"; error = $null
+                      detected = $null; device = $null; audio = $null; cold = $null; warm = @() }
+function Save-Result { $result | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 (Join-Path $out "result-$tag.json") }
+Save-Result
 $stdout = Join-Path $out "bootstrap-$tag.ndjson"
 $stderr = Join-Path $out "bootstrap-$tag.err.log"
+$proc = $null
+
+function Stop-Server {
+    if (-not $proc) { return }   # never send /shutdown to a server this script did not start
+    try { Invoke-RestMethod -Method Post -Uri "$base/shutdown" -TimeoutSec 10 | Out-Null } catch { }
+    if (-not $proc.WaitForExit(30000)) { & taskkill /PID $proc.Id /T /F | Out-Null }
+}
+
+function Fail($msg) {
+    Write-Host "FAIL: $msg" -ForegroundColor Red
+    $result.error = "$msg"
+    Save-Result
+    Write-Host "--- last bootstrap events ---"
+    if (Test-Path $stdout) { Get-Content $stdout -Tail 40 }
+    Write-Host "--- stderr ---"
+    if (Test-Path $stderr) { Get-Content $stderr -Tail 60 }
+    Stop-Server
+    exit 1
+}
+
+$busy = $true
+try { Invoke-RestMethod -Uri "$base/health" -TimeoutSec 3 | Out-Null } catch { $busy = $false }
+if ($busy) { Fail "port $Port already serves a wrapper; stop it or pass -Port" }
+
 Step "Starting install_win.ps1 --tts-backend $Backend $Extra"
 $installArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "bootstrap\install_win.ps1",
                  "--start", "--tts-backend", $Backend, "--host", "127.0.0.1", "--port", "$Port") +
@@ -65,21 +98,6 @@ $proc = Start-Process -FilePath "powershell.exe" -PassThru -NoNewWindow `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
     -ArgumentList $installArgs
 $null = $proc.Handle   # without touching Handle, Start-Process -PassThru never reports ExitCode
-
-function Stop-Server {
-    try { Invoke-RestMethod -Method Post -Uri "$base/shutdown" -TimeoutSec 10 | Out-Null } catch { }
-    if (-not $proc.WaitForExit(30000)) { & taskkill /PID $proc.Id /T /F | Out-Null }
-}
-
-function Fail($msg) {
-    Write-Host "FAIL: $msg" -ForegroundColor Red
-    Write-Host "--- last bootstrap events ---"
-    if (Test-Path $stdout) { Get-Content $stdout -Tail 40 }
-    Write-Host "--- stderr ---"
-    if (Test-Path $stderr) { Get-Content $stderr -Tail 60 }
-    Stop-Server
-    exit 1
-}
 
 try {
     Step "Waiting for /health (max $ReadyMinutes min)"
@@ -98,10 +116,16 @@ try {
     if (-not $health) { Fail "server not ready after $ReadyMinutes min" }
     $health | ConvertTo-Json -Depth 5 | Tee-Object -FilePath (Join-Path $out "health-$tag.json")
 
+    $result.device = $health.device
+    $det = $null
     $detFile = Join-Path $wrapper ".state\detection.json"
-    if (Test-Path $detFile) { Copy-Item $detFile (Join-Path $out "detection-$tag.json") }
-    if ($ExpectBackend) {
+    if (Test-Path $detFile) {
+        Copy-Item $detFile (Join-Path $out "detection-$tag.json")
         $det = Get-Content $detFile -Raw | ConvertFrom-Json
+        $result.detected = $det.backend
+    }
+    if ($ExpectBackend) {
+        if (-not $det) { Fail "no .state\detection.json (is another server on port $Port?)" }
         if ($det.backend -ne $ExpectBackend) { Fail "GPU detection chose '$($det.backend)', expected '$ExpectBackend' ($($det.detail))" }
     }
     if ($ExpectDevice -and $health.device -ne $ExpectDevice) {
@@ -123,8 +147,15 @@ try {
         Push-Location $wrapper
         # Each engine group has its own venv (.venv, .venv-qwen, .venv-omnivoice); only the active one exists.
         $venv = switch -Wildcard ($Backend) { "qwen-*" { ".venv-qwen" } "omnivoice" { ".venv-omnivoice" } default { ".venv" } }
-        try { & (Join-Path $wrapper "$venv\Scripts\python.exe") -m src.voicepack } finally { Pop-Location }
-        $samples = (Invoke-RestMethod -Uri "$base/samples" -TimeoutSec 30).samples
+        # Three attempts: a short DNS or GitHub hiccup must not fail an engine after a long install.
+        try {
+            foreach ($attempt in 1..3) {
+                & (Join-Path $wrapper "$venv\Scripts\python.exe") -m src.voicepack
+                $samples = (Invoke-RestMethod -Uri "$base/samples" -TimeoutSec 30).samples
+                if ($samples -and $samples.Count -gt 0) { break }
+                if ($attempt -lt 3) { Write-Host "   voice pack not installed, retrying in 30 s"; Start-Sleep -Seconds 30 }
+            }
+        } finally { Pop-Location }
     }
     if (-not $samples -or $samples.Count -eq 0) { Fail "no samples, even after fetching the voice pack" }
     $sample = [System.IO.Path]::GetFileNameWithoutExtension([string]$samples[0])
@@ -142,6 +173,8 @@ try {
     $rate    = [BitConverter]::ToInt32($bytes, 24)
     $seconds = ($bytes.Length - 44) / (2.0 * $rate)
     Write-Host ("   {0:N2} s audio at {1} Hz in {2:N1} s" -f $seconds, $rate, $sw.Elapsed.TotalSeconds)
+    $result.audio = [math]::Round($seconds, 2)
+    $result.cold  = [math]::Round($sw.Elapsed.TotalSeconds, 2)
     if ($seconds -lt 0.5) { Fail "audio too short ($seconds s)" }
 
     # Warm requests, same voice: the first one pays for lazy init and the voice's
@@ -156,10 +189,17 @@ try {
             -Body ([Text.Encoding]::UTF8.GetBytes($warm)) -TimeoutSec 1800
         $sw.Stop()
         $len = $r.RawContentLength
-        Write-Host ("   {0:N2} s audio in {1:N1} s" -f (($len - 44) / (2.0 * $rate)), $sw.Elapsed.TotalSeconds)
+        $warmAudio = ($len - 44) / (2.0 * $rate)
+        Write-Host ("   {0:N2} s audio in {1:N1} s" -f $warmAudio, $sw.Elapsed.TotalSeconds)
+        $result.warm += @{ audio = [math]::Round($warmAudio, 2); seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2) }
     }
 
+    $result.status = "OK"
+    Save-Result
     Step "OK"
+} catch {
+    # An HTTP error from /tts or any other throw would otherwise end the script without a result file.
+    Fail $_.Exception.Message
 } finally {
     Stop-Server
 }
