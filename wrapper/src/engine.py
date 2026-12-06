@@ -35,7 +35,7 @@ import numpy as np
 from . import engines, i18n, ndjson, selftest, torch_compat
 from .asr import PcmTranscriber, whisper_transcribe
 from .config import Config, rocm_conv_reason
-from .gpu_detect import Detection
+from .gpu_detect import ROCM_AOTRITON_ENV, Detection
 from .inline_ref import ConditioningCache, InlineReference, ensure_sentence_end
 from .jobs import CANCELLED, DONE, ERROR, Job, JobRegistry
 from .samples import SampleService
@@ -646,7 +646,14 @@ class Engine:
                 if self._config.tts_backend == "omnivoice"
                 else {}
             ),
-            **({"rocm_conv": self._config.rocm_conv} if self.backend == "rocm_win" else {}),
+            **(
+                {
+                    "rocm_conv": self._config.rocm_conv,
+                    "rocm_aotriton": os.environ.get(ROCM_AOTRITON_ENV, ""),
+                }
+                if self.backend == "rocm_win"
+                else {}
+            ),
         }
 
     # ----------------------------------------------------------------- ASR

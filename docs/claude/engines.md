@@ -71,7 +71,8 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
   setzt in `sox/log.py` selbst `setLevel(WARNING)` — ein vorher gesetztes Level wirkt also NICHT. Daher
   `popen` mit `2>os.devnull` nur während des Imports + `logging.Filter` (<ERROR) auf `sox`.
 - `src/pocket_backend.py` — **Pocket TTS (Kyutai, CPU), Engine `pocket`** (2026-11-13). Klassische
-  venv-Gruppe (braucht kein transformers; hub/tokenizers/numpy passen), `per_language` wie F5
+  venv-Gruppe (braucht kein transformers; hub/tokenizers/numpy passen), auf `rocm_win` aber `.venv-cpu`
+  mit Standard-CPU-torch (AMDs Wheel ohne MKL, docs/claude/torch-compat.md › rocm_win im Bootstrap), `per_language` wie F5
   (`pocket_languages`: de/fr/it/es/pt → `*_24l`, en → `english`; **kein ja** → `ValueError` vor dem
   Download). Klon-Gewichte aus `pocket_repo@pocket_revision` (seit 2026-11-13 eigener Mirror
   `jkatzwinkel/pocket-tts-mirror@f78b470`, bytegleich zu `lunahr/pocket-tts-ungated@d03cd73`, sha256 je

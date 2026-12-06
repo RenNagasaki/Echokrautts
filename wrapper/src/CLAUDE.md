@@ -14,7 +14,8 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   `EngineSpec(id, env, model_module, per_language)`, `KNOWN_BACKENDS` (von `engine.py` re-exportiert),
   `spec_for()` lehnt Unbekanntes mit Namensliste ab. Daten ohne torch-Import (Bootstrap liest es).
   venv-Gruppen: `classic` (f5/xtts/moss/pocket, `.venv`), `qwen` (`.venv-qwen`), `omnivoice`
-  (`.venv-omnivoice`); `_CUDA_GPUS` = GPU-only ohne CPU-Rückfall (Qwen, OmniVoice).
+  (`.venv-omnivoice`), `cpu` (`.venv-cpu`: Pocket auf rocm_win via `cpu_venv_on`; venv immer über
+  `group_for(spec, backend)`); `_CUDA_GPUS` = GPU-only ohne CPU-Rückfall (Qwen, OmniVoice).
 - `src/omnivoice_backend.py` — OmniVoice (Details `docs/claude/engines.md` › OmniVoice). Schrittzahl
   ist die Startoption `omnivoice_steps` (4..64, Default 16). `_coerce` parst sie nur (ein
   unlesbarer Wert bleibt stehen, kein Fehler); den Bereich prüft die reine Funktion

@@ -249,11 +249,12 @@ def test_the_sweep_only_looks_at_the_venv_and_uv(monkeypatch):
     monkeypatch.setattr(bootstrap.instance, "terminate", lambda pid: stopped.append(pid))
     monkeypatch.setattr(bootstrap.ndjson, "log", lambda *a, **k: None)
     bootstrap._stop_stale_processes(wait=0)
-    # Every engine group's venv (.venv, .venv-qwen, .venv-omnivoice) and uv — never .venv-test.
+    # Every engine group's venv (.venv, .venv-qwen, .venv-omnivoice, .venv-cpu) and uv — never .venv-test.
     assert seen["roots"] == [
         bootstrap.VENV_DIR,
         bootstrap.WRAPPER_ROOT / ".venv-qwen",
         bootstrap.WRAPPER_ROOT / ".venv-omnivoice",
+        bootstrap.WRAPPER_ROOT / ".venv-cpu",
         bootstrap.UV_DIR,
     ]
     assert seen["own"] == os.getpid()

@@ -54,7 +54,7 @@ def test_omnivoice_spec():
     assert spec.gpu_backends == ("cuda", "rocm", "rocm_win")
     assert not spec.per_language
     assert spec.model_variant == ()
-    assert engines.GROUPS == ("classic", "qwen", "omnivoice")
+    assert engines.GROUPS == ("classic", "qwen", "omnivoice", "cpu")
 
 
 def test_omnivoice_is_gpu_only():
@@ -94,3 +94,21 @@ def test_engines_json_omnivoice_entry():
     assert "NVIDIA" in first["description"]
     qwen_small = next(e for e in entries if e["id"] == "qwen-0.6b")
     assert "Closest" not in qwen_small["description"]
+
+
+@pytest.mark.parametrize("engine_id, backend, group", [
+    ("pocket", "rocm_win", "cpu"),
+    ("pocket", "cuda", "classic"),
+    ("pocket", "cpu", "classic"),
+    ("f5", "rocm_win", "classic"),
+    ("qwen-0.6b", "rocm_win", "qwen"),
+])
+def test_group_for_moves_only_pocket_on_rocm_win(engine_id, backend, group):
+    assert engines.group_for(engines.spec_for(engine_id), backend) == group
+
+
+def test_engines_in_follows_the_backend():
+    assert [s.id for s in engines.engines_in("cpu", "rocm_win")] == ["pocket"]
+    assert [s.id for s in engines.engines_in("classic", "rocm_win")] == ["f5", "xtts", "moss"]
+    assert [s.id for s in engines.engines_in("classic", "cuda")] == ["f5", "xtts", "moss", "pocket"]
+    assert engines.engines_in("cpu", "cuda") == []

@@ -752,6 +752,20 @@ async def test_start_on_rocm_win_applies_rocm_conv_before_the_first_worker(monke
     assert engine.health()["rocm_conv"] == "native"
 
 
+def test_health_on_rocm_win_reports_the_aotriton_setting(monkeypatch):
+    monkeypatch.setenv("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
+    engine = Engine(Config(), _rocm_win_detection(), JobRegistry(), worker_factory=lambda i, d: FakeWorker())
+    assert engine.health()["rocm_aotriton"] == "1"
+    monkeypatch.delenv("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL")
+    assert engine.health()["rocm_aotriton"] == ""
+
+
+def test_health_off_rocm_win_has_no_rocm_fields(monkeypatch):
+    monkeypatch.setenv("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
+    health = _engine_on(Config(), "cuda").health()
+    assert "rocm_aotriton" not in health and "rocm_conv" not in health
+
+
 async def test_start_on_rocm_win_refuses_an_unknown_rocm_conv():
     built = []
     engine = Engine(Config(rocm_conv="fast"), _rocm_win_detection(), JobRegistry(),

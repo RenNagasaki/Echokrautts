@@ -272,9 +272,12 @@ one with `HSA_OVERRIDE_GFX_VERSION` (commented out in the compose file).
 bootstrap reads the display-adapter name and, if it matches AMD's supported hardware (Radeon 9000
 series and select 7000 — the pattern lives in `rocm_windows.gpu_pattern`), installs the ROCm stack
 instead of the DirectML fallback. Nothing to configure; `/health` reports what was chosen.
-`rocm_conv` (`F5W_ROCM_CONV`) chooses who runs convolutions there: `miopen` (default), `miopen-benchmark`
-or `native` (MIOpen off, torch's own GEMM path). It is a speed setting under evaluation and has no
-effect outside native Windows ROCm.
+`rocm_conv` (`F5W_ROCM_CONV`) chooses who runs convolutions there: `native` (default; MIOpen off,
+torch's own GEMM path), `miopen` or `miopen-benchmark`. On an RX 9060 XT MIOpen spent seconds on every
+new tensor shape, so `native` made XTTS, Qwen and OmniVoice several times faster. The bootstrap also
+enables AMD's flash attention there (`TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`, which F5 and OmniVoice
+need for real-time speed; set the variable to `0` to turn it off). Neither has any effect outside
+native Windows ROCm.
 
 Three things about that path are unlike every other backend, all of them AMD's doing:
 
@@ -465,6 +468,9 @@ once it is fully generated (see [OmniVoice specifics](#omnivoice-specifics)).
   those fall back to the other size. `pocket_decode_steps` (default `4`): `1` is ~15 % faster but
   occasionally adds reverb (and with 6 layers is raised to `4`), `8` is slower without audible gain.
   `pocket_threads` (default `0` = automatic, at most 4).
+- On native Windows ROCm Pocket installs into its own `.venv-cpu` with the standard CPU torch: AMD's
+  torch build lacks MKL and ran Pocket about 20× slower. The first Pocket start after updating downloads
+  that venv once.
 - The voice-cloning weights come from `pocket_repo` @ `pocket_revision` (CC-BY-4.0, © Kyutai).
   Kyutai's usage policy applies: no voice cloning without explicit and lawful consent, no deception,
   no unlawful content.

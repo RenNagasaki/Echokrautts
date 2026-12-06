@@ -75,7 +75,7 @@ foreach ($pair in @($EnvVars -split ';' | Where-Object { $_ })) {
 }
 
 $result = [ordered]@{ label = $Label; backend = $Backend; extra = $Extra; env = $EnvVars; gpu = $gpuText; status = "FAIL"
-                      error = $null; detected = $null; device = $null; rocm_conv = $null; audio = $null; cold = $null
+                      error = $null; detected = $null; device = $null; rocm_conv = $null; rocm_aotriton = $null; audio = $null; cold = $null
                       warm = @(); miopen_mb = $null }
 function Save-Result {
     $result.miopen_mb = [math]::Round(((Get-ChildItem $miopenDir -Recurse -File -ErrorAction SilentlyContinue |
@@ -137,6 +137,7 @@ try {
 
     $result.device = $health.device
     $result.rocm_conv = $health.rocm_conv
+    $result.rocm_aotriton = $health.rocm_aotriton
     $det = $null
     $detFile = Join-Path $wrapper ".state\detection.json"
     if (Test-Path $detFile) {
@@ -154,6 +155,11 @@ try {
     if ($health.backend -eq "rocm_win" -and $Extra -match '--rocm-conv\s+(\S+)' -and $health.rocm_conv -ne $Matches[1]) {
         Fail "/health rocm_conv is '$($health.rocm_conv)', expected '$($Matches[1])'"
     }
+    if ($health.backend -eq "rocm_win") {
+        # The bootstrap sets 1 unless the run set its own value.
+        $aotriton = if ($EnvVars -match 'TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=([^;]*)') { $Matches[1] } else { "1" }
+        if ($health.rocm_aotriton -ne $aotriton) { Fail "/health rocm_aotriton is '$($health.rocm_aotriton)', expected '$aotriton'" }
+    }
     if ($health.tts_backend -ne $Backend) { Fail "/health tts_backend is '$($health.tts_backend)', expected '$Backend'" }
     if ($Backend -eq "omnivoice") {
         $steps = if ($Extra -match '--omnivoice-steps\s+(\d+)') { [int]$Matches[1] } else { 16 }
@@ -168,8 +174,10 @@ try {
         # samples/ is read live per request, so the running server sees it without a restart.
         Step "samples/ empty -> python -m src.voicepack (as the plugin would provide voices)"
         Push-Location $wrapper
-        # Each engine group has its own venv (.venv, .venv-qwen, .venv-omnivoice); only the active one exists.
+        # Each engine group has its own venv (.venv, .venv-qwen, .venv-omnivoice); Pocket on rocm_win
+        # lives in .venv-cpu instead of .venv. Only venvs of installed engines exist.
         $venv = switch -Wildcard ($Backend) { "qwen-*" { ".venv-qwen" } "omnivoice" { ".venv-omnivoice" } default { ".venv" } }
+        if ($Backend -eq "pocket" -and (Test-Path (Join-Path $wrapper ".venv-cpu\Scripts\python.exe"))) { $venv = ".venv-cpu" }
         # Three attempts: a short DNS or GitHub hiccup must not fail an engine after a long install.
         try {
             foreach ($attempt in 1..3) {

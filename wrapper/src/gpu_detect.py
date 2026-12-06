@@ -293,6 +293,15 @@ def _forced_detection(backend: str) -> Detection:
     )
 
 
+ROCM_AOTRITON_ENV = "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL"
+"""Set by the bootstrap on rocm_win (flash/mem-efficient attention), reported by /health."""
+
+
+def cpu_detection(detail: str = "") -> Detection:
+    """The plain CPU install: standard CPU torch index, configured torch and Python."""
+    return Detection(backend="cpu", device="cpu", torch_index_url=TORCH_INDEX["cpu"], max_workers_hint=1, detail=detail)
+
+
 def detect_backend(config: Config) -> Detection:
     """Run the full detection chain and return the chosen backend.
 
@@ -315,13 +324,7 @@ def detect_backend(config: Config) -> Detection:
     else:
         det = _detect_nvidia() or _detect_amd(config) or _detect_intel()
     if det is None:
-        det = Detection(
-            backend="cpu",
-            device="cpu",
-            torch_index_url=TORCH_INDEX["cpu"],
-            max_workers_hint=1,
-            detail="No usable GPU detected → CPU",
-        )
+        det = cpu_detection("No usable GPU detected → CPU")
     if config.torch_index_override:
         det.torch_index_url = config.torch_index_override
         det.detail += f" (torch index overridden: {config.torch_index_override})"

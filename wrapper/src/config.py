@@ -227,11 +227,11 @@ class Config:
             ],
         }
     )
-    # rocm_win only: who runs convolutions (ROCM_CONV_MODES). "miopen" is torch's
-    # default; on gfx1200 MIOpen searched per new tensor shape with no workspace
-    # (tester run 2026-12-06, XTTS/Qwen/OmniVoice rtf 2-40). "native" turns MIOpen
-    # off (rocBLAS GEMM), "miopen-benchmark" lets torch benchmark with a workspace.
-    rocm_conv: str = "miopen"
+    # rocm_win only: who runs convolutions (ROCM_CONV_MODES). "native" turns MIOpen
+    # off (torch's own GEMM path): on gfx1200 MIOpen spent 5-8 s per new tensor shape,
+    # native was fastest for every GPU engine (tester run 2026-12-06). "miopen" is
+    # torch's default, "miopen-benchmark" lets torch benchmark with a workspace.
+    rocm_conv: str = "native"
     samples_dir: str = "samples"
     models_dir: str = "models"
     # First-start convenience: with an empty samples folder every /tts is a 404,

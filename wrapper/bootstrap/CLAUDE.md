@@ -96,13 +96,15 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
 - **Lazy install** (Plan `docs/plans/qwen3-und-lazy-install.md`, Nutzerbeschwerde „Ordner zu groß“:
   vorher ~6,6 GB venv + 11,6 GB Gewichte für jeden): `--tts-backend <f5|xtts|moss>` wählt, was
   installiert UND geladen wird; ein Wechsel ist ein Neustart, der Fehlendes nachinstalliert.
-  - **venv-Gruppen** (`EngineSpec.group`): `classic` = f5/xtts/moss im historischen `.venv` (alte
+  - **venv-Gruppen** (`EngineSpec.group`): `classic` = f5/xtts/moss/pocket im historischen `.venv` (alte
     Installationen bleiben gültig); andere Gruppen → `.venv-<gruppe>` (Qwen braucht transformers==5.15.1 exakt, OmniVoice
     transformers==5.25.1 → zwei getrennte Gruppen; Pins als Daten in `qwen_install`/`omnivoice_install`,
     beide auf dem globalen torch-Pin 2.7.0). Für `omnivoice` setzt `_server_env` `USE_HUB_KERNELS=0`
     (sonst lädt transformers 5 die liger-Hub-Kernels, die triton brauchen → Laden scheitert unter
     Windows); `omnivoice_steps` steht in keinem Marker, ein Wechsel ist nur ein Neustart.
     Der Server läuft im venv der aktiven Engine (`step_serve`).
+  - **`.venv-cpu` + AOTriton auf rocm_win (2026-12-06):** venv immer über `engines.group_for(spec,
+    det.backend)`; Details `docs/claude/torch-compat.md` › rocm_win im Bootstrap.
   - **Marker:** `deps-<gruppe>` (venv + Fundament torch/transformers), `engine-<id>` (Paket
     importierbar), `model-<id>` bzw. `model-f5-<sprache>`. `_migrate_legacy_markers` übersetzt das
     alte `deps.done`/`model.done` (alles installiert) beim ersten Start.

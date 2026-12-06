@@ -36,16 +36,21 @@ $minFreeGb = 60
 # The ssh driver joins the list into one string; split it here so both callers work.
 $Engines = @($Engines | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ })
 
-# Settings variants for native-Windows ROCm, appended to an engine with "+".
-#   native    convolutions without MIOpen (wrapper option rocm_conv)
-#   bench     MIOpen with torch's benchmark mode, which hands it a workspace
-#   findfast  MIOpen's quick find mode
-#   aotriton  flash/mem-efficient attention, which torch calls experimental on RDNA
+# Settings variants for native-Windows ROCm, appended to an engine with "+". Since 2026-12-06
+# the wrapper defaults to native + aotriton there; miopen/noaotriton bring back the old behaviour.
+#   native     convolutions without MIOpen (wrapper option rocm_conv)
+#   miopen     convolutions through MIOpen, torch's default
+#   bench      MIOpen with torch's benchmark mode, which hands it a workspace
+#   findfast   MIOpen's quick find mode
+#   aotriton   flash/mem-efficient attention, which torch calls experimental on RDNA
+#   noaotriton the math attention path instead
 $Variants = @{
-    "native"   = @{ Extra = "--rocm-conv native" }
-    "bench"    = @{ Extra = "--rocm-conv miopen-benchmark" }
-    "findfast" = @{ Env = "MIOPEN_FIND_MODE=FAST" }
-    "aotriton" = @{ Env = "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1" }
+    "native"     = @{ Extra = "--rocm-conv native" }
+    "miopen"     = @{ Extra = "--rocm-conv miopen" }
+    "bench"      = @{ Extra = "--rocm-conv miopen-benchmark" }
+    "findfast"   = @{ Env = "MIOPEN_FIND_MODE=FAST" }
+    "aotriton"   = @{ Env = "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1" }
+    "noaotriton" = @{ Env = "TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=0" }
 }
 foreach ($e in $Engines) {
     foreach ($v in @($e -split '\+' | Select-Object -Skip 1)) {

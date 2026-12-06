@@ -50,6 +50,11 @@ class EngineSpec:
     engine has models for only some languages (Pocket: ``pocket_languages``);
     empty = every wrapper language. Lets the bootstrap refuse an unknown
     language before step ``deps`` installs gigabytes for it."""
+    cpu_venv_on: tuple[str, ...] = ()
+    """Detection backends on which this CPU engine lives in ``CPU_GROUP`` (the
+    standard CPU torch) instead of its own group. Pocket on ``rocm_win``: AMD's
+    torch is built with OpenBLAS, no MKL - 31 against ~400 GFLOP/s CPU matmul,
+    Pocket at rtf 14-31 (tester run 2026-12-06)."""
 
 
 CLASSIC_GROUP = "classic"
@@ -58,6 +63,9 @@ QWEN_GROUP = "qwen"
 """Qwen3-TTS: faster-qwen3-tts needs transformers 5 → its own ``.venv-qwen``."""
 OMNIVOICE_GROUP = "omnivoice"
 """OmniVoice: its own transformers 5 pin → its own ``.venv-omnivoice``."""
+CPU_GROUP = "cpu"
+"""CPU engines on a backend whose torch is slow on the CPU (``EngineSpec.cpu_venv_on``):
+``.venv-cpu`` with the standard CPU torch and the classic transformers pin."""
 
 # CUDA graphs need a CUDA device. ROCm reports itself as one; whether the graphs
 # capture under HIP is untested — allowed as experimental (user, 2026-11-13).
@@ -75,7 +83,8 @@ ENGINES: dict[str, EngineSpec] = {
         # CPU engine, one model per language (like F5); fits the classic venv
         # (no transformers needed, hub/tokenizers/numpy ranges agree).
         EngineSpec("pocket", "Pocket TTS", CLASSIC_GROUP, "src.pocket_backend", per_language=True,
-                   model_variant=("pocket_layers", "pocket_revision"), language_tables="pocket_languages"),
+                   model_variant=("pocket_layers", "pocket_revision"), language_tables="pocket_languages",
+                   cpu_venv_on=("rocm_win",)),
         EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_CUDA_GPUS),
         EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_CUDA_GPUS),
         EngineSpec("omnivoice", "OmniVoice", OMNIVOICE_GROUP, "src.omnivoice_backend", gpu_backends=_CUDA_GPUS),
@@ -84,12 +93,23 @@ ENGINES: dict[str, EngineSpec] = {
 
 KNOWN_BACKENDS: tuple[str, ...] = tuple(ENGINES)
 
-GROUPS: tuple[str, ...] = tuple(dict.fromkeys(spec.group for spec in ENGINES.values()))
+GROUPS: tuple[str, ...] = (*dict.fromkeys(spec.group for spec in ENGINES.values()), CPU_GROUP)
 
 
-def engines_in(group: str) -> list[EngineSpec]:
-    """Every engine that lives in venv group ``group``, in registry order."""
-    return [spec for spec in ENGINES.values() if spec.group == group]
+def group_for(spec: EngineSpec, backend: str) -> str:
+    """The venv group ``spec`` installs into and runs from on detection ``backend``."""
+    return CPU_GROUP if backend in spec.cpu_venv_on else spec.group
+
+
+def engines_in(group: str, backend: str | None = None) -> list[EngineSpec]:
+    """Every engine that lives in venv group ``group``, in registry order.
+
+    Without ``backend`` only the static groups count; with it, engines that move
+    to ``CPU_GROUP`` on that backend leave their own group and join that one.
+    """
+    if backend is None:
+        return [spec for spec in ENGINES.values() if spec.group == group]
+    return [spec for spec in ENGINES.values() if group_for(spec, backend) == group]
 
 
 def unsupported_device_reason(spec: EngineSpec, backend: str) -> str | None:

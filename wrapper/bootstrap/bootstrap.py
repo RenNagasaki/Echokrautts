@@ -492,7 +492,9 @@ def _create_venv(
             delay *= 1.5
 
 
-def _install_engines(config, det, py: str, engine_ids: list[str], index: int, step: str) -> None:
+def _install_engines(
+    config, det, py: str, engine_ids: list[str], index: int, step: str, group: str | None = None
+) -> None:
     """Install torch + the given engines into an EXISTING venv.
 
     One sequence for the fresh install AND the in-place addition of an engine —
@@ -534,7 +536,7 @@ def _install_engines(config, det, py: str, engine_ids: list[str], index: int, st
     # /asr-check needs it under every engine. The pin rides along with EVERY
     # engine install below, so a later addition cannot move it either.
     ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.wrapper_deps"), percent=30)
-    group = engines.spec_for(engine_ids[0]).group
+    group = group or engines.spec_for(engine_ids[0]).group
     _run_uv(
         ["pip", "install", "--python", py, str(WRAPPER_ROOT), _group_transformers(config, group)],
         index, step,
@@ -673,10 +675,15 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
         reason = rocm_conv_reason(config)
     if reason:
         raise FatalError(reason)
-    group = spec.group
+    group = engines.group_for(spec, det.backend)
+    group_engines = [s.id for s in engines.engines_in(group, det.backend)]
+    if group == engines.CPU_GROUP:
+        # The whole step, verification included, is a plain CPU install: torch,
+        # Python and index from config, never the GPU backend's wheels or its
+        # torch_index_override.
+        det = gpu_detect.cpu_detection()
     torch_version = det.torch_version or config.torch_version
     py = str(_venv_python(group))
-    group_engines = [s.id for s in engines.engines_in(group)]
 
     has_marker = _is_done(_deps_marker(group))
     # Without the marker the venv may still be there with a sound foundation —
@@ -697,9 +704,10 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
         if not todo and has_marker:
             ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.deps_present"), skipped=True)
             return
-        names = ", ".join(engines.spec_for(e).name for e in todo)
-        ndjson.log(i18n.t("boot.install_extend", names=names))
-        _install_engines(config, det, py, todo, index, step)
+        if todo:
+            names = ", ".join(engines.spec_for(e).name for e in todo)
+            ndjson.log(i18n.t("boot.install_extend", names=names))
+            _install_engines(config, det, py, todo, index, step, group=group)
         # Everything this venv claims to hold, not just what was added: a
         # new engine's resolution can move a package an older one needed.
         _verify_group(py, config, torch_version, sorted(set(installed) | set(todo)), group)
@@ -725,7 +733,7 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     # fetches a missing Python itself, so this needs no extra step.
     python_version = det.python_version or config.python_version
     _create_venv(python_version, index, step, target=_env_dir(group))
-    _install_engines(config, det, py, [spec.id], index, step)
+    _install_engines(config, det, py, [spec.id], index, step, group=group)
     # Verify BEFORE marking done: an engine's resolution can leave a PyPI CPU
     # torch + torchcodec behind, which loads fine and crashes on the first
     # ``torchaudio.load``. Fail loudly so no marker caches a broken venv.
@@ -1044,7 +1052,7 @@ def _popen_forward(cmd: list[str], env: dict) -> int:
     return proc.wait()
 
 
-def step_model(config) -> None:
+def step_model(config, backend: str = "") -> None:
     """Download the weights of the ACTIVE engine (F5: of the active language).
 
     The engine is chosen at start, and a switch is a restart that downloads the
@@ -1057,8 +1065,8 @@ def step_model(config) -> None:
     if _is_done(marker):
         ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.models_present"), skipped=True)
         return
-    py = str(_venv_python(spec.group))
-    env = _server_env(config)
+    py = str(_venv_python(engines.group_for(spec, backend)))
+    env = _backend_env(_server_env(config), backend)
     # Let the download sub-processes emit their per-file progress bars onto THIS
     # same "Step 5/6 · model" bar (src.progress.ModelProgress reads these).
     env["F5W_STEP_INDEX"] = str(index)
@@ -1159,12 +1167,24 @@ def _server_env(config) -> dict:
     return env
 
 
-def step_serve(config) -> int:
+def _backend_env(env: dict, backend: str) -> dict:
+    """Add what a detection backend needs in the engine processes' environment.
+
+    rocm_win: flash/mem-efficient attention, which torch calls experimental on
+    RDNA and otherwise replaces by the math path (F5 rtf 4 -> 0.3, tester run
+    2026-12-06). A value already set (``=0``) wins.
+    """
+    if backend == "rocm_win":
+        env.setdefault(gpu_detect.ROCM_AOTRITON_ENV, "1")
+    return env
+
+
+def step_serve(config, backend: str = "") -> int:
     index, step = 6, "serve"
     ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.server_start", host=config.host, port=config.port))
-    env = _server_env(config)
+    env = _backend_env(_server_env(config), backend)
     cmd = [
-        str(_venv_python(engines.spec_for(config.tts_backend).group)), "-m", "uvicorn",
+        str(_venv_python(engines.group_for(engines.spec_for(config.tts_backend), backend))), "-m", "uvicorn",
         "src.server:create_app", "--factory",
         "--host", config.host, "--port", str(config.port),
         "--log-level", "warning",
@@ -1189,8 +1209,8 @@ def main(argv: list[str] | None = None) -> int:
         det = step_detect(config)
         _migrate_legacy_markers(config)
         step_deps(config, det)
-        step_model(config)
-        return step_serve(config)
+        step_model(config, det.backend)
+        return step_serve(config, det.backend)
     except FatalError as exc:
         ndjson.error(exc.message, fatal=True)
         return 1

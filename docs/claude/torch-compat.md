@@ -45,14 +45,37 @@ Windows-torch 2.9.1); Erkennung und Installation siehe `wrapper/src/CLAUDE.md` �
     MIOpen-Cache auf Platte).
   - **F5:** keine MIOpen-Warnung, aber SDPA meldet Flash/Mem-Efficient als „experimental" → Math-Pfad.
     Erwartung aus FLOPs (~1/5 RTX 5090) wäre rtf ~1,6.
-  - **Pocket:** teilt die classic-venv mit AMDs torch; Verdacht CPU-Kernel des AMD-Wheels (ohne
-    MKL/oneDNN?). Unbelegt bis `bench-venv.txt` (torch-Config + CPU-Matmul) vorliegt.
-- **Schalter `rocm_conv`** (`F5W_ROCM_CONV`, `--rocm-conv`; nur `rocm_win`): `miopen` (Default = bisheriges
-  Verhalten), `miopen-benchmark` (`cudnn.benchmark`, MIOpen bekommt Workspace, sucht aber je Shape),
-  `native` (`cudnn.enabled=False` → torch-eigene GEMM-Faltung über rocBLAS). `torch_compat.use_rocm_conv`
+  - **Pocket:** teilte die classic-venv mit AMDs torch; Verdacht CPU-Kernel des AMD-Wheels, im
+    Variantenlauf belegt (OpenBLAS, kein MKL, unten).
+- **Schalter `rocm_conv`** (`F5W_ROCM_CONV`, `--rocm-conv`; nur `rocm_win`): `miopen` (torch-Standard), `miopen-benchmark` (`cudnn.benchmark`, MIOpen bekommt Workspace, sucht aber je Shape),
+  `native` (Default seit 2026-12-06; `cudnn.enabled=False` → torch-eigene GEMM-Faltung über rocBLAS). `torch_compat.use_rocm_conv`
   in `Engine.start` vor dem ersten Worker; ungültiger Wert → `config.rocm_conv_invalid` im Bootstrap
   (vor jeder Installation) bzw. RuntimeError im Server. `/health.rocm_conv` nur auf rocm_win. Auf
   CUDA/CPU wird er weder geprüft noch angewandt.
-- **Default bleibt `miopen`, bis der Variantenlauf des Kits (tools/CLAUDE.md › AMD-Test) entscheidet.**
-  Kandidaten danach: `rocm_conv` je Engine, `MIOPEN_FIND_MODE=FAST`, `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`
-  (beide reine Umgebungsvariablen, heute nur im Kit gesetzt), Pocket mit CPU-torch in eigener venv.
+- **Variantenlauf 2026-12-06 (zweiter Tester-Lauf), warm rtf:** XTTS Standard 8-24 → `native` 0,55-0,65
+  (aotriton egal), F5 2,7-4,5 → `native+aotriton` 0,27-0,54, Qwen 1.7B bis 46 → `native` 0,8-0,9, Qwen 0.6B
+  `native` 0,7-0,8, OmniVoice → `native+aotriton` 0,12-0,22. `findfast` überall knapp hinter `native`,
+  `bench` schlechter als Standard. Bench: MIOpen-Erstaufruf je Länge 4,8-7,9 s (danach 3-6 ms), native
+  54 ms / 5-10 ms. CPU: `BLAS_INFO=open`, „MKL not found“, Matmul 31 GFLOP/s (NVIDIA-PC 400).
+- **Entschieden (Plan 2026-12-06-rocm-win-speed-defaults):** `rocm_conv` Default `native`; AOTriton per
+  Bootstrap-Env an (Hörproben F5/OmniVoice vom User abgenommen); Pocket auf rocm_win in `.venv-cpu`
+  (unten › rocm_win im Bootstrap). Verworfen: `MIOPEN_FIND_MODE=FAST` (langsamer als native),
+  `miopen-benchmark`, OpenBLAS-Thread-Tuning (ungemessen).
+
+## rocm_win im Bootstrap: CPU-Gruppe und AOTriton (aus wrapper/bootstrap/CLAUDE.md, Budget)
+- **CPU-Gruppe `cpu` (`.venv-cpu`, 2026-12-06):** `EngineSpec.cpu_venv_on` nennt Erkennungs-Backends, auf
+  denen eine CPU-Engine statt in ihrer Gruppe dort landet; heute nur Pocket auf `rocm_win` (AMDs torch hat
+  OpenBLAS statt MKL: 31 statt ~400 GFLOP/s, Pocket rtf 14-31). Jede Stelle fragt `engines.group_for(spec,
+  det.backend)` (deps, model, serve; `engines_in(group, backend)` für die installierte Liste), sonst würde
+  XTTS auf rocm_win Pocket über den globalen `engine-pocket`-Marker in die AMD-`.venv` nachinstallieren.
+  `step_deps` ersetzt für diese Gruppe die Erkennung durch `gpu_detect.cpu_detection()` für den GANZEN
+  Schritt: torch 2.7.0, Python 3.11, CPU-Index, Prüfung gegen 2.7.0; `torch_index_override` gilt dort nicht
+  (es meint den GPU-Index). Kein `_GROUP_INSTALL_FIELDS`-Eintrag → klassischer transformers-Pin und
+  klassische Fundament-Prüfung, passend für Pocket. Der Server in `.venv-cpu` erkennt weiter `rocm_win`;
+  `rocm_conv`/AOTriton sind auf CPU-torch wirkungslos, Pocket rechnet wie immer auf der CPU. Alte
+  rocm_win-Installationen bauen beim ersten Pocket-Start `.venv-cpu` (die Pocket-Pakete in `.venv` bleiben
+  liegen). Ein venv ohne deps-Marker, dessen Engines alle laufen, wird nur geprüft und markiert (vorher
+  IndexError bei leerer Liste).
+- **AOTriton auf rocm_win:** `_backend_env` setzt `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1` per
+  `setdefault` für Modell-Download und Server (ein gesetzter Wert, auch `0`, gewinnt); `/health.rocm_aotriton`
+  zeigt den wirksamen Wert. `_server_env(config)` behält seine Signatur (Tests patchen es einargumentig).

@@ -65,15 +65,19 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). `tools/pocket-mirror.py`: sieh
   Am 2026-12-05 auf dem NVIDIA-PC frisch entpackt mit `-ExpectBackend cuda -Engines f5,moss -Pack`
   geprüft: beide OK, `test-result.zip` 210 KB.
 - **Einstellungsvarianten (2026-12-06):** ein Engine-Eintrag darf `+variante` tragen (`xtts+native`,
-  `f5+native+aotriton`); `$Variants` in `windows-test-all.ps1`: `native`/`bench` → `--rocm-conv native` bzw.
-  `miopen-benchmark`, `findfast` → `MIOPEN_FIND_MODE=FAST`, `aotriton` →
-  `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1` (Env über `windows-test.ps1 -EnvVars`). Unbekannte Variante =
+  `f5+native+aotriton`); `$Variants` in `windows-test-all.ps1`: `native`/`miopen`/`bench` → `--rocm-conv
+  native`/`miopen`/`miopen-benchmark`, `findfast` → `MIOPEN_FIND_MODE=FAST`, `aotriton`/`noaotriton` →
+  `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`/`0` (Env über `windows-test.ps1 -EnvVars`). Unbekannte Variante =
   Abbruch vor jeder Installation. Jeder Lauf bekommt eine **eigene, leere MIOpen-DB + Kernel-Cache**
   (`.windows-test-cache\miopen\<label>`, `result.miopen_mb` = deren Größe danach), damit die Reihenfolge
   der Varianten nichts verfälscht. Drei warme Anfragen, die dritte wiederholt die zweite (eingeschwungen
   vs. neue Shapes). `bench-<venv>.txt` einmal je venv zwischen zwei Engines (`windows-test-env.py
   --bench`: torch-Config, CPU-Matmul/Conv mit 4 Threads, GPU-Conv bei wechselnden Längen mit MIOpen an/aus).
-  `AMD-Test.bat` fährt die Matrix aus dem Befund (docs/claude/torch-compat.md › Tempo auf rocm_win);
+  Seit den neuen rocm_win-Standards (native + aotriton) holen `miopen` und `noaotriton`
+  (`TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=0`) das alte Verhalten zurück; `windows-test.ps1` prüft auf
+  rocm_win `/health.rocm_aotriton` (= Wert aus `-EnvVars`, sonst `1`). `AMD-Test.bat` fährt den
+  Bestätigungslauf `xtts,f5,moss,pocket,qwen-0.6b,qwen-1.7b,omnivoice,xtts+miopen,f5+noaotriton`
+  (davor: die Variantenmatrix, Ergebnis in docs/claude/torch-compat.md › Tempo auf rocm_win);
   der Tester entpackt über den alten Ordner, die venvs bleiben. `windows-test.ps1` trägt ein UTF-8-BOM,
   sonst liest PS 5.1 die Umlaute der Testsätze als ANSI.
 - **Eigener AMD-Rechner per ssh:** `tools/windows-test.sh --amd`, derselbe Ablauf auf einem **AMD-Windows-Rechner** (natives ROCm, `rocm_win`): Host `$AMD_PC`
@@ -84,7 +88,7 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). `tools/pocket-mirror.py`: sieh
   auf die CPU (`engine.device_fallback`) wird so zum FAIL. MOSS und Pocket laufen absichtlich auf der CPU.
 - **Voraussetzungen auf dem AMD-Rechner:** Radeon RX 7000/9000 (AMDs Windows-PyTorch-Liste), aktueller
   Adrenalin-Treiber, OpenSSH-Server mit Schlüssel und PowerShell als Standard-Shell (wie beim Gaming-PC,
-  `private/streaming-pc` `steps/20-openssh.ps1`), ssh-Alias auf dem Mac. Platz: alle drei venv-Gruppen
+  `private/streaming-pc` `steps/20-openssh.ps1`), ssh-Alias auf dem Mac. Platz: alle venv-Gruppen (auf rocm_win vier: dazu `.venv-cpu` für Pocket)
   mit ROCm-torch plus Modelle — grob geschätzt 60 GB, nicht gemessen.
 - Gegen den NVIDIA-PC geprüft (`AMD_PC=gaming-pc REMOTE_TEST_DIR=E:/EchokrauttsTest … --amd --keep f5`):
   bricht wie gewollt mit „GPU detection chose 'cuda', expected 'rocm_win'“ ab. Ein Lauf auf echter

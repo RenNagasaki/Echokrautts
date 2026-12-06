@@ -188,10 +188,10 @@ def test_omnivoice_steps_reason_accepts(value):
     assert omnivoice_steps_reason(Config(omnivoice_steps=value)) is None
 
 
-def test_rocm_conv_defaults_to_miopen_and_is_settable_by_env_and_cli(tmp_path):
+def test_rocm_conv_defaults_to_native_and_is_settable_by_env_and_cli(tmp_path):
     missing = tmp_path / "none.json"
-    assert load_config([], config_path=missing, env={}).rocm_conv == "miopen"
-    assert load_config([], config_path=missing, env={"F5W_ROCM_CONV": "native"}).rocm_conv == "native"
+    assert load_config([], config_path=missing, env={}).rocm_conv == "native"
+    assert load_config([], config_path=missing, env={"F5W_ROCM_CONV": "miopen"}).rocm_conv == "miopen"
     assert load_config(["--rocm-conv", "miopen-benchmark"], config_path=missing, env={}).rocm_conv == "miopen-benchmark"
 
 
