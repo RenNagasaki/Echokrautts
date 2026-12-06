@@ -61,6 +61,11 @@ Windows-torch 2.9.1); Erkennung und Installation siehe `wrapper/src/CLAUDE.md` �
   Bootstrap-Env an (Hörproben F5/OmniVoice vom User abgenommen); Pocket auf rocm_win in `.venv-cpu`
   (unten › rocm_win im Bootstrap). Verworfen: `MIOPEN_FIND_MODE=FAST` (langsamer als native),
   `miopen-benchmark`, OpenBLAS-Thread-Tuning (ungemessen).
+- **Bestätigungslauf 2026-12-06 (dritter Tester-Lauf, neue Defaults ohne Schalter), warm rtf:** XTTS
+  0,54-0,66, F5 0,29-0,31, Qwen 0.6B 0,57-0,69, Qwen 1.7B 0,68-0,79, OmniVoice 0,14-0,25, Pocket 0,88-0,93
+  (`.venv-cpu`: torch 2.7.0+cpu, `BLAS_INFO=mkl`, Matmul 345 GFLOP/s), MOSS 0,46-0,57. `/health` meldet
+  `rocm_conv native`, `rocm_aotriton "1"`. Gegenproben: `xtts+miopen` Kaltstart 82 s, warm bis 112 s für
+  8 s Audio; `f5+noaotriton` rtf ~2,7. Alle 9 Läufe OK, keine Tracebacks.
 
 ## rocm_win im Bootstrap: CPU-Gruppe und AOTriton (aus wrapper/bootstrap/CLAUDE.md, Budget)
 - **CPU-Gruppe `cpu` (`.venv-cpu`, 2026-12-06):** `EngineSpec.cpu_venv_on` nennt Erkennungs-Backends, auf
