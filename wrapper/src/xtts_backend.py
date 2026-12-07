@@ -35,6 +35,9 @@ from .inline_ref import ConditioningCache, InlineReference
 
 # Coqui model id for XTTS-v2 (multilingual, multi-dataset).
 XTTS_MODEL = "tts_models/multilingual/multi-dataset/xtts_v2"
+XTTS_HF_REPO = "tts-hub/XTTS-v2"
+"""Where coqui-tts (0.28.0, ``.models.json`` ``repo_id``) fetches XTTS-v2 from: a
+``snapshot_download`` without ``cache_dir``, so into ``HF_HUB_CACHE`` = models/."""
 DEFAULT_SAMPLE_RATE = 24000  # XTTS-v2 output rate
 
 # Rate coqui's ``get_conditioning_latents`` loads references at (``load_sr``)
@@ -213,6 +216,21 @@ def _resolve_model_dir(config: Config) -> str:
     if Path(model_path).is_file():
         return str(Path(model_path).parent)
     return model_path
+
+
+def _coqui_model_dir(config: Config) -> Path:
+    """``ModelManager``'s own folder for XTTS-v2 (``<output_prefix>/tts/<id with -->``).
+
+    Older coqui-tts downloaded the weights into it; newer releases only create it
+    (empty) before fetching :data:`XTTS_HF_REPO` into the hub cache.
+    """
+    return config.models_path / "tts" / XTTS_MODEL.replace("/", "--")
+
+
+def model_paths(config: Config, engine_id: str = "xtts") -> list[Path]:
+    """Every path under ``models/`` that the XTTS-v2 base weights occupy, in both
+    coqui layouts. Never ``echokraut_custom``: that is the user's model, not XTTS's."""
+    return [_coqui_model_dir(config), *hfcache.repo_cache_paths(config.models_path, XTTS_HF_REPO)]
 
 
 class XTTSWorker:

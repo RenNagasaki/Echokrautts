@@ -370,3 +370,16 @@ def test_main_reports_a_failed_download(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert '"key": "model.download_failed"' in out
     assert "hub unreachable" in out
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+def test_model_paths_cover_both_coqui_layouts_but_not_the_custom_model(tmp_path):
+    cfg = Config(models_dir=str(tmp_path))
+    assert xtts_backend.model_paths(cfg, "xtts") == [
+        tmp_path / "tts" / "tts_models--multilingual--multi-dataset--xtts_v2",
+        tmp_path / "models--tts-hub--XTTS-v2",
+        tmp_path / ".locks" / "models--tts-hub--XTTS-v2",
+    ]
+    assert cfg.custom_model_path not in xtts_backend.model_paths(cfg, "xtts")

@@ -11,8 +11,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import ipaddress
+import json
 import os
 import signal
+import time
 from typing import Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -26,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from pathlib import Path
 
-from . import engines, i18n, ndjson, wav
+from . import engines, i18n, ndjson, uninstall, wav
 from .config import Config, load_config
 from .engine import Engine, EngineFailed, MissingRefText, QueueFull, Reference, TtsParams
 from .gpu_detect import detect_backend
@@ -105,6 +108,49 @@ class SpeakerEmbeddingRequest(BaseModel):
 # Shortest clip /speaker-embedding accepts: below this a speaker vector is noise
 # (the plugin only sends its 3-15 s reference candidates anyway).
 EMBED_MIN_SECONDS = 1.0
+
+
+# The wrapper folder of a native install; the state dir sits below it.
+WRAPPER_ROOT = Path(__file__).resolve().parent.parent
+
+INVENTORY_TTL_SECONDS = 60.0
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+_now = time.monotonic
+
+
+def _refuse(status: int, reason: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"reason": reason, "message": message})
+
+
+def _host_name(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[: host.find("]") + 1] if "]" in host else host
+    return host.split(":", 1)[0]
+
+
+async def _local_only(request: Request) -> None:
+    """Loopback callers outside a browser only.
+
+    These endpoints delete gigabytes, so a web page must never reach them: any
+    ``Origin`` (``null`` too) and any ``Host`` other than a loopback name (DNS
+    rebinding) is refused.
+    """
+    client = request.client
+    if client is None:
+        raise _refuse(403, "not_local", "client address unknown")
+    try:
+        address = ipaddress.ip_address(client.host)
+    except ValueError:
+        raise _refuse(403, "not_local", f"client {client.host!r} is not a loopback address")
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if not address.is_loopback:
+        raise _refuse(403, "not_local", f"client {client.host} is not a loopback address")
+    if "origin" in request.headers:
+        raise _refuse(403, "cross_origin", "requests from a web page are refused")
+    if _host_name(request.headers.get("host", "")) not in LOCAL_HOSTS:
+        raise _refuse(403, "cross_origin", "Host header is not a loopback name")
 
 
 # Display names of the backends for user-facing messages (owned by engines.py).
@@ -237,8 +283,12 @@ async def _trigger_shutdown(app: FastAPI) -> None:
 def create_app(
     config: Optional[Config] = None,
     engine: Optional[Engine] = None,
+    wrapper_root: Optional[Path] = None,
+    state_dir: Optional[Path] = None,
 ) -> FastAPI:
     config = config or load_config()
+    wrapper_root = Path(wrapper_root) if wrapper_root is not None else WRAPPER_ROOT
+    state_dir = Path(state_dir) if state_dir is not None else wrapper_root / ".state"
     jobs = JobRegistry()
     cache = ResponseCache(config.response_cache_minutes, config.response_cache_max_mb, jobs)
 
@@ -559,7 +609,60 @@ def create_app(
             **_engine(request).health(),
             "rate_limit": limiter.snapshot(),
             "response_cache": cache.snapshot(),
+            "features": ["engines"],
         }
+
+    uninstall_lock = asyncio.Lock()
+    inventory_cache: dict = {"at": None, "value": None, "generation": 0}
+
+    @app.get("/engines", dependencies=[Depends(api_key_dep), Depends(_local_only)])
+    async def engines_inventory():
+        at = inventory_cache["at"]
+        if at is not None and _now() - at < INVENTORY_TTL_SECONDS:
+            return inventory_cache["value"]
+        generation = inventory_cache["generation"]
+        loop = asyncio.get_running_loop()
+        value = await loop.run_in_executor(
+            None, uninstall.inventory, config, wrapper_root, state_dir, config.tts_backend
+        )
+        # An uninstall that finished meanwhile made this value stale: answer it, do not keep it.
+        if inventory_cache["generation"] == generation:
+            inventory_cache.update(at=_now(), value=value)
+        return value
+
+    @app.post(
+        "/engines/{engine_id}/uninstall",
+        dependencies=[Depends(api_key_dep), Depends(_local_only)],
+    )
+    async def engine_uninstall(engine_id: str, request: Request):
+        # The body is parsed here, not by a Pydantic model: that would answer 422
+        # before the content-type and confirm checks.
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise _refuse(415, "json_required", "Content-Type must be application/json")
+        try:
+            body = json.loads(await request.body() or b"null")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or body.get("confirm") != engine_id:
+            raise _refuse(403, "confirm_mismatch", f'body must be {{"confirm": "{engine_id}"}}')
+        if engine_id not in engines.ENGINES:
+            raise _refuse(404, "unknown_engine", f"unknown engine {engine_id!r}")
+        loop = asyncio.get_running_loop()
+        args = (config, wrapper_root, state_dir, engine_id, config.tts_backend)
+        try:
+            await loop.run_in_executor(None, uninstall.check, *args)
+        except uninstall.UninstallError as exc:
+            raise _refuse(409, exc.reason, exc.message)
+        if uninstall_lock.locked():
+            raise _refuse(409, "busy", "another uninstall is running")
+        async with uninstall_lock:
+            try:
+                return await loop.run_in_executor(None, uninstall.uninstall, *args)
+            except uninstall.UninstallError as exc:
+                raise _refuse(409, exc.reason, exc.message)
+            finally:
+                inventory_cache.update(at=None, value=None, generation=inventory_cache["generation"] + 1)
 
     @app.get("/", include_in_schema=False)
     async def ui():

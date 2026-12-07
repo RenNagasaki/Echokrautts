@@ -56,25 +56,33 @@ QWEN_LANGUAGES = frozenset(QWEN_LANGUAGE_NAMES)
 ICL_TRAILING_SILENCE_S = 0.5
 
 
-def _model_dir(config: Config) -> Path:
-    """Local snapshot of the active engine's repo (``models/qwen/<repo name>``).
+def _model_dir(config: Config, engine_id: str) -> Path:
+    """Local snapshot of engine ``engine_id``'s repo (``models/qwen/<repo name>``).
 
     ``local_dir`` instead of the HF cache, like MOSS: no symlinks, which a normal
-    Windows account cannot create anyway, and a folder a user can find and
-    delete by hand (the only clean-up there is, decided 2026-11-12).
+    Windows account cannot create anyway, and one folder per size that the
+    engine uninstall (``model_paths``) or a user by hand can remove.
     """
-    repo = _repo(config)
-    return config.models_path / "qwen" / repo.split("/")[-1]
+    return config.models_path / "qwen" / _repo(config, engine_id).split("/")[-1]
 
 
-def _repo(config: Config) -> str:
+def _repo(config: Config, engine_id: str) -> str:
     try:
-        return str(config.qwen_models[config.tts_backend])
+        repo = str(config.qwen_models[engine_id])
     except KeyError:
         raise ValueError(
-            f"no Qwen model configured for {config.tts_backend!r} "
+            f"no Qwen model configured for {engine_id!r} "
             f"(qwen_models: {', '.join(config.qwen_models)})"
         ) from None
+    return hfcache.safe_relative(repo)
+
+
+def model_paths(config: Config, engine_id: str) -> list[Path]:
+    """Every path under ``models/`` this Qwen size's weights occupy: its snapshot
+    folder and the hub-cache folders of its repo (the worker loads the repo id
+    when the snapshot is missing). Other ``models/qwen`` folders are not listed:
+    they may belong to the other size."""
+    return [_model_dir(config, engine_id), *hfcache.repo_cache_paths(config.models_path, _repo(config, engine_id))]
 
 
 def language_name(code: Optional[str], default: str) -> str:
@@ -157,8 +165,8 @@ class QwenWorker:
             from faster_qwen3_tts import FasterQwen3TTS  # lazy: torch/transformers 5
 
             model_factory = FasterQwen3TTS.from_pretrained
-        local = _model_dir(config)
-        source = str(local) if (local / "config.json").is_file() else _repo(config)
+        local = _model_dir(config, config.tts_backend)
+        source = str(local) if (local / "config.json").is_file() else _repo(config, config.tts_backend)
         # NOT just the import: qwen_tts imports `sox` lazily inside from_pretrained
         # (seen live 2026-11-15 — wrapping only the import missed it).
         with _quiet_sox():
@@ -327,8 +335,8 @@ def download_model(config: Config) -> None:
     """Fetch the active Qwen engine's repo into ``models/qwen/<name>``. Idempotent."""
     config.models_path.mkdir(parents=True, exist_ok=True)
     hfcache.use_models_dir(config)
-    repo = _repo(config)
-    target = _model_dir(config)
+    repo = _repo(config, config.tts_backend)
+    target = _model_dir(config, config.tts_backend)
     mp = progress.ModelProgress()
     mp.stage(f"{repo.split('/')[-1]}: ")
     ndjson.log(i18n.t("model.loading", name=repo))

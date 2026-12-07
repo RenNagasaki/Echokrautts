@@ -27,6 +27,9 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   of truth, no duplication.
 - `src/hfcache.py` — die EINE Stelle für den HuggingFace-Cache (`use_models_dir`, Symlink-Race,
   Xet-Warnung): **vor Arbeit dort `docs/claude/hfcache.md` lesen.**
+- `src/install_state.py` (Marker, venv-Ordner, Papierkorb, `remove_path`) und `src/uninstall.py`
+  (`GET /engines`, `POST /engines/{id}/uninstall`, 2026-12-07): Regeln in `docs/claude/engine-uninstall.md`. **Neue Engine ⇒ `model_paths(config, engine_id)` im Modell-Modul**
+  (`docs/claude/hfcache.md` › Wem gehört was).
 - `src/audio_compat.py`, `src/torch_compat.py` — torch-Kompatibilität (soundfile statt torchcodec,
   `ReduceOp`-Platzhalter, coqui-Importsperre): **vor Arbeit dort `docs/claude/torch-compat.md` lesen.**
 - `src/ndjson.py` — the ONLY stdout writer; events: starting/progress/ready/log/error/shutdown.

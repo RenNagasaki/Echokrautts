@@ -209,3 +209,24 @@ def test_model_dir_is_per_revision(tmp_path):
 def test_threads_are_always_explicit_and_modest(configured, cores, expected):
     """A launched server was seen starting torch with ONE thread (rtf 0.95)."""
     assert cpu_threads(configured, cores) == expected
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+def test_model_paths_own_the_whole_pocket_folder_and_the_fallback_repo(tmp_path):
+    from src import pocket_backend
+
+    cfg = Config(models_dir=str(tmp_path), pocket_revision="c" * 40)
+    assert pocket_backend.model_paths(cfg, "pocket") == [
+        tmp_path / "pocket",
+        tmp_path / "models--kyutai--pocket-tts-without-voice-cloning",
+        tmp_path / ".locks" / "models--kyutai--pocket-tts-without-voice-cloning",
+    ]
+    assert _model_dir(cfg) == tmp_path / "pocket" / ("c" * 12)
+
+
+@pytest.mark.parametrize("revision", ["..", "../../x", "", "a\\..b"])
+def test_a_revision_that_could_leave_the_pocket_folder_is_refused(tmp_path, revision):
+    with pytest.raises(ValueError):
+        _model_dir(Config(models_dir=str(tmp_path), pocket_revision=revision))

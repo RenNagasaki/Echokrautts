@@ -117,7 +117,12 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
     `f5-tts` steht NICHT mehr in `pyproject.toml` (sonst zöge jede Installation F5) — das
     Dockerfile nennt es deshalb ausdrücklich. MOSS braucht transformers, deklariert es aber nicht
     (`--no-deps`) → der transformers-Pin wird im Basisschritt installiert, nicht nur als Constraint.
-  - Aufräumen nicht mehr genutzter Gewichte macht **nur der User von Hand** (Entscheidung 2026-11-12).
+  - Aufräumen: bis 2026-12-07 nur von Hand (Entscheidung 2026-11-12). Seitdem entfernt
+    `POST /engines/{id}/uninstall` eine nicht aktive Engine im laufenden Wrapper; Regeln (Marker zuerst,
+    Rename in den Papierkorb, was nie gelöscht wird): `docs/claude/engine-uninstall.md`.
+  - Marker-Namen, venv-Ordner je Gruppe, Pfad von `detection.json` und Papierkorb kommen aus
+    `src/install_state.py` (auch die Deinstallation liest sie dort); der Bootstrap behält nur dünne
+    Wrapper (`_marker`, `_env_dir` …), weil die Tests `STATE_DIR`/`WRAPPER_ROOT` per Monkeypatch setzen.
   - **Ablehnen vor dem ersten Byte:** `step_deps` prüft zuerst `engines.unsupported_device_reason`
     (Qwen/OmniVoice ohne passende GPU), `config.omnivoice_steps_reason` (Schrittzahl außerhalb 4..64)
     und `engines.unsupported_language_reason` (Engines mit

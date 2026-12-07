@@ -72,6 +72,20 @@ def _model_dirs(config: Config) -> tuple[Path, Path]:
     return base / "moss_tts_nano", base / "moss_audio_tokenizer_nano"
 
 
+def scratch_dir(config: Config) -> Path:
+    """Where both MOSS runtimes write the clip they insist on saving per request."""
+    return config.models_path / "moss-scratch"
+
+
+def model_paths(config: Config, engine_id: str = "moss") -> list[Path]:
+    """Every path under ``models/`` the PyTorch MOSS leaves: both weight folders,
+    the scratch folder and the remote code transformers copied out of each weight
+    folder (``trust_remote_code``). The ONNX graphs are :mod:`moss_onnx_backend`'s."""
+    checkpoint, tokenizer = _model_dirs(config)
+    code = hfcache.remote_code_dir(config.models_path)
+    return [checkpoint, tokenizer, scratch_dir(config), code / checkpoint.name, code / tokenizer.name]
+
+
 def _resolve_model_dirs(config: Config) -> tuple[str, str]:
     """Local paths the worker loads from; a custom model wins over the download.
 
@@ -151,7 +165,7 @@ class MossWorker(MossWorkerBase):
         # there is no flag to turn that off. Keeping them under models/ would
         # grow without bound on a server that speaks thousands of game lines, so
         # they go to a directory this worker owns and empties (see _cleanup).
-        self._scratch = config.models_path / "moss-scratch"
+        self._scratch = scratch_dir(config)
         self._scratch.mkdir(parents=True, exist_ok=True)
         self._service = NanoTTSService(
             checkpoint_path=checkpoint,

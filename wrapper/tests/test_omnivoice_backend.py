@@ -305,3 +305,27 @@ def test_the_worker_declares_its_shape():
     assert OmniVoiceWorker.requires_ref_text is True
     assert OmniVoiceWorker.max_chars_per_chunk == 1000
     assert not hasattr(OmniVoiceWorker, "max_inline_ref_seconds")
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+def test_model_paths_own_the_omnivoice_folder_and_both_hub_repos(tmp_path):
+    cfg = Config(models_dir=str(tmp_path))
+    assert omnivoice_backend.model_paths(cfg, "omnivoice") == [
+        tmp_path / "omnivoice",
+        tmp_path / "models--k2-fsa--OmniVoice",
+        tmp_path / ".locks" / "models--k2-fsa--OmniVoice",
+        tmp_path / "models--eustlb--higgs-audio-v2-tokenizer",
+        tmp_path / ".locks" / "models--eustlb--higgs-audio-v2-tokenizer",
+    ]
+    assert _model_dir(cfg) == tmp_path / "omnivoice" / "OmniVoice"
+
+
+@pytest.mark.parametrize("repo", ["x/..", "..", "", "k2-fsa/"])
+def test_a_repo_id_leaving_models_is_refused(tmp_path, repo):
+    cfg = Config(models_dir=str(tmp_path), omnivoice_model=repo)
+    with pytest.raises(ValueError):
+        omnivoice_backend.model_paths(cfg, "omnivoice")
+    with pytest.raises(ValueError):
+        _model_dir(cfg)

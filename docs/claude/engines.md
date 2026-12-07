@@ -99,6 +99,9 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13). MOSS: `docs/claude/moss.md`.
   **Eigener Mirror:** `tools/pocket-mirror.py <owner>/<repo>` kopiert die Dateien bytegleich samt
   CC-BY-Namensnennung + Kyutai-Nutzungsrichtlinie und druckt die zwei Config-Zeilen.
 
+- **`model_paths(config, engine_id)`** (2026-12-07) in jedem Modell-Modul: welche Pfade unter `models/` einer
+  Engine gehören (für `/engines`-Deinstallation). Pflicht für neue Engines; Zuordnung `docs/claude/hfcache.md`.
+
 ## Multi-language (F5: one language per process · XTTS: per-request)
 - `--language <code>` at startup selects which model the worker pool loads; install downloads all 4
   (en/de/fr/ja) so switching = restart only. Bootstrap forwards the active language/api_key to the

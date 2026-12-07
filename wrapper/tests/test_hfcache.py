@@ -193,3 +193,40 @@ def test_serializing_twice_wraps_once(monkeypatch):
 def test_without_the_hub_installed_nothing_happens(monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub", None)
     hfcache.serialize_symlink_probe()  # must not raise
+
+
+# ------------------------------------------------------- on-disk paths per repo
+
+
+def test_repo_cache_paths_are_the_hub_folder_and_its_lock_folder(tmp_path):
+    assert hfcache.repo_cache_paths(tmp_path, "Qwen/Qwen3-TTS-12Hz-0.6B-Base") == [
+        tmp_path / "models--Qwen--Qwen3-TTS-12Hz-0.6B-Base",
+        tmp_path / ".locks" / "models--Qwen--Qwen3-TTS-12Hz-0.6B-Base",
+    ]
+
+
+def test_repo_cache_paths_of_a_repo_without_org(tmp_path):
+    assert hfcache.repo_cache_paths(tmp_path, "gpt2") == [tmp_path / "models--gpt2", tmp_path / ".locks" / "models--gpt2"]
+
+
+@pytest.mark.parametrize(
+    "repo_id", ["x/..", "..", ".", "", "x/", "/x", "a//b", "./x", "x/../..", "a\\..", "C:", "org/C:x"]
+)
+def test_a_repo_id_that_could_leave_the_models_dir_is_refused(tmp_path, repo_id):
+    with pytest.raises(ValueError):
+        hfcache.repo_cache_paths(tmp_path, repo_id)
+    with pytest.raises(ValueError):
+        hfcache.safe_relative(repo_id)
+
+
+def test_a_normal_repo_id_passes_unchanged():
+    assert hfcache.safe_relative("k2-fsa/OmniVoice") == "k2-fsa/OmniVoice"
+    assert hfcache.safe_relative("a.b/c..d") == "a.b/c..d"
+
+
+def test_remote_code_lands_below_the_modules_cache(monkeypatch, tmp_path):
+    for name in ("HF_HOME", "HF_HUB_CACHE", "HF_MODULES_CACHE"):
+        monkeypatch.setenv(name, "unset")
+    hfcache.use_models_dir(Config(models_dir=str(tmp_path)))
+    assert os.environ["HF_MODULES_CACHE"] == str(tmp_path / "modules")
+    assert hfcache.remote_code_dir(tmp_path) == tmp_path / "modules" / "transformers_modules"

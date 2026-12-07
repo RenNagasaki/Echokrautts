@@ -12,6 +12,7 @@ import io
 import logging
 import os
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -243,7 +244,7 @@ def test_a_downloaded_snapshot_is_loaded_from_disk(tmp_path):
     _, model = _worker(config)
     assert model.source == "Qwen/Qwen3-TTS-12Hz-1.7B-Base", "nothing on disk → repo id"
 
-    target = _model_dir(config)
+    target = _model_dir(config, "qwen-1.7b")
     target.mkdir(parents=True)
     (target / "config.json").write_text("{}", encoding="utf-8")
     _, model = _worker(config)
@@ -443,3 +444,48 @@ def test_model_loading_runs_inside_quiet_sox():
     QwenWorker(Config(tts_backend="qwen-0.6b"), "cuda", model_factory=factory)
     assert seen == [True]
     assert os.popen is real
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+@pytest.mark.parametrize(
+    "engine_id, repo",
+    [("qwen-0.6b", "Qwen/Qwen3-TTS-12Hz-0.6B-Base"), ("qwen-1.7b", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")],
+)
+def test_model_paths_are_per_size_whatever_engine_is_active(tmp_path, engine_id, repo):
+    from src import qwen_backend
+
+    cfg = Config(tts_backend="f5", models_dir=str(tmp_path))
+    name = repo.split("/")[-1]
+    hub = "models--" + repo.replace("/", "--")
+    assert qwen_backend.model_paths(cfg, engine_id) == [
+        tmp_path / "qwen" / name,
+        tmp_path / hub,
+        tmp_path / ".locks" / hub,
+    ]
+
+
+@pytest.mark.parametrize("repo", ["x/..", "..", "", "Qwen/", "a\\.."])
+def test_a_repo_id_leaving_models_is_refused_by_paths_and_download(tmp_path, monkeypatch, repo):
+    from src import hfcache, qwen_backend
+
+    cfg = Config(tts_backend="qwen-0.6b", models_dir=str(tmp_path), qwen_models={"qwen-0.6b": repo})
+    with pytest.raises(ValueError):
+        qwen_backend.model_paths(cfg, "qwen-0.6b")
+    calls = []
+    hub = types.ModuleType("huggingface_hub")
+    hub.snapshot_download = lambda **kw: calls.append(kw)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    monkeypatch.setattr(hfcache, "use_models_dir", lambda config: None)
+    with pytest.raises(ValueError):
+        qwen_backend.download_model(cfg)
+    assert calls == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
+def test_model_paths_of_an_unconfigured_size_are_refused(tmp_path):
+    from src import qwen_backend
+
+    with pytest.raises(ValueError):
+        qwen_backend.model_paths(Config(models_dir=str(tmp_path), qwen_models={}), "qwen-0.6b")

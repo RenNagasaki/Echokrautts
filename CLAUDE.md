@@ -40,7 +40,8 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 | Engines F5/XTTS/Qwen/Pocket/OmniVoice, Custom-Modell, Sprachen | `docs/claude/engines.md` |
 | MOSS (PyTorch + ONNX, Streaming, Knistern, Sprache der Referenz) | `docs/claude/moss.md` |
 | torch-Kompatibilität: audio_compat, torch_compat (rocm_win: torchcodec-Sperre von coqui, fehlendes `torch.distributed`); Tempo auf rocm_win + Schalter `rocm_conv` | `docs/claude/torch-compat.md` |
-| HuggingFace-Cache (`src/hfcache.py`: Cache-Ort, Symlink-Race, Xet-Warnung) | `docs/claude/hfcache.md` |
+| HuggingFace-Cache (`src/hfcache.py`: Cache-Ort, Symlink-Race, Xet-Warnung; wem gehört was unter `models/`) | `docs/claude/hfcache.md` |
+| Engine-Deinstallation (`src/install_state.py`, `src/uninstall.py`, `/engines`) | `docs/claude/engine-uninstall.md` |
 | Bootstrap: Installation, Lazy-Install, venv-Gruppen, Marker, Instanz-Lock, Download-Fortschritt | `wrapper/bootstrap/CLAUDE.md` |
 | Docker-Image + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
 | Windows-Test vom Mac (auch `--amd` für rocm_win, alle Engines), Pocket-Mirror | `tools/CLAUDE.md` |

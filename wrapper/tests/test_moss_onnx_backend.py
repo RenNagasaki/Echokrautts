@@ -243,3 +243,10 @@ def test_the_shared_parts_are_not_duplicated():
         assert issubclass(cls, MossWorkerBase)
         for name in ("infer", "transcribe", "self_test"):
             assert name not in vars(cls), f"{cls.__name__} re-implements {name}"
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+def test_model_paths_are_the_onnx_folder(tmp_path):
+    assert moss_onnx_backend.model_paths(Config(models_dir=str(tmp_path)), "moss") == [tmp_path / "moss_onnx"]

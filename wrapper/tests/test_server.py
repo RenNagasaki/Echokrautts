@@ -1,8 +1,12 @@
+import json
+import threading
+
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
 from conftest import make_engine
+from src import server as server_module
 from src.server import create_app
 
 
@@ -475,3 +479,288 @@ def test_health_reports_omnivoice_steps_only_for_omnivoice(config, client):
     engine, _ = _omnivoice_engine(config)
     with TestClient(create_app(config=config, engine=engine)) as c:
         assert c.get("/health").json()["omnivoice_steps"] == 32
+
+
+# ------------------------------------------------- engine inventory/uninstall
+LOCAL = ("127.0.0.1", 50000)
+LOCAL_URL = "http://127.0.0.1:8765"
+JSON = {"Content-Type": "application/json"}
+XTTS_HUB = "models--tts-hub--XTTS-v2"
+XTTS_LEGACY = "tts/tts_models--multilingual--multi-dataset--xtts_v2"
+
+
+class _Install:
+    """A fake native install: wrapper root with .state, markers and weights."""
+
+    def __init__(self, base, config):
+        self.root = base / "wrapper"
+        self.state = self.root / ".state"
+        self.state.mkdir(parents=True)
+        self.config = config
+        self.models = config.models_path
+
+    def file(self, rel, size):
+        path = self.models / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        return path
+
+    def mark(self, *names):
+        for name in names:
+            (self.state / f"{name}.done").write_text("", encoding="utf-8")
+
+    def markers(self):
+        return sorted(p.stem for p in self.state.glob("*.done"))
+
+    def client(self, client=LOCAL, base_url=LOCAL_URL, state_dir=None):
+        app = create_app(config=self.config, engine=make_engine(self.config),
+                         wrapper_root=self.root, state_dir=state_dir or self.state)
+        return TestClient(app, client=client, base_url=base_url)
+
+    def xtts_intact(self):
+        return (self.models / XTTS_HUB / "blobs" / "b").read_bytes() == b"x" * 60
+
+
+@pytest.fixture
+def install(tmp_path, config):
+    inst = _Install(tmp_path, config)
+    inst.mark("deps-classic", "engine-f5", "engine-xtts", "model-xtts")
+    inst.file(f"{XTTS_HUB}/blobs/b", 60)
+    inst.file(f"{XTTS_LEGACY}/model.pth", 40)
+    return inst
+
+
+def _reason(r):
+    return r.status_code, r.json()["detail"]["reason"]
+
+
+def _post(c, engine_id="xtts", body=None, headers=JSON):
+    payload = json.dumps({"confirm": engine_id} if body is None else body)
+    return c.post(f"/engines/{engine_id}/uninstall", content=payload, headers=headers)
+
+
+def test_health_lists_the_engines_feature(client):
+    assert client.get("/health").json()["features"] == ["engines"]
+
+
+def test_engines_inventory_shape(install):
+    with install.client() as c:
+        r = c.get("/engines")
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["managed"], body["active"], body["trash_bytes"]) == (True, "f5", 0)
+    assert [row["id"] for row in body["engines"]] == list(server_module.engines.KNOWN_BACKENDS)
+    xtts = {row["id"]: row for row in body["engines"]}["xtts"]
+    assert xtts == {
+        "id": "xtts", "name": "XTTS", "group": "classic", "installed": True, "active": False,
+        "model_bytes": 100, "venv_bytes": 0, "removable": True, "blocked_by": [], "problem": None,
+    }
+
+
+def test_uninstall_answers_the_result(install):
+    with install.client() as c:
+        r = _post(c)
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["engine"], body["status"], body["freed_bytes"], body["left"]) == ("xtts", "ok", 100, [])
+    assert sorted((e["root"], e["path"], e["bytes"]) for e in body["removed"]) == [
+        ("models", XTTS_HUB, 60), ("models", XTTS_LEGACY, 40),
+    ]
+    assert sorted(body["markers"]) == ["engine-xtts.done", "model-xtts.done"]
+    assert body["disk"][0]["path"] == str(install.root)
+    assert set(body["disk"][0]) == {"path", "free_before", "free_after"}
+    assert not (install.models / XTTS_HUB).exists()
+    assert install.markers() == ["deps-classic", "engine-f5"]
+
+
+@pytest.mark.parametrize("path, method", [("/engines", "get"), ("/engines/xtts/uninstall", "post")])
+def test_engine_endpoints_need_the_api_key(install, path, method):
+    install.config.api_key = "secret"
+    with install.client() as c:
+        missing = getattr(c, method)(path)
+        wrong = getattr(c, method)(path, headers={"Authorization": "Bearer nope"})
+        ok = c.get("/engines", headers={"Authorization": "Bearer secret"})
+    assert (missing.status_code, wrong.status_code, ok.status_code) == (401, 401, 200)
+    assert install.xtts_intact()
+
+
+@pytest.mark.parametrize("client_addr", [("192.0.2.10", 50000), ("testclient", 50000), None])
+def test_non_loopback_clients_are_refused(install, client_addr):
+    with install.client(client=client_addr) as c:
+        assert _reason(c.get("/engines")) == (403, "not_local")
+        assert _reason(_post(c)) == (403, "not_local")
+    assert install.xtts_intact()
+    assert install.markers() == ["deps-classic", "engine-f5", "engine-xtts", "model-xtts"]
+
+
+@pytest.mark.parametrize("addr", ["::ffff:127.0.0.1", "::1", "127.0.0.2"])
+def test_loopback_variants_are_accepted(install, addr):
+    with install.client(client=(addr, 50000)) as c:
+        assert c.get("/engines").status_code == 200
+
+
+@pytest.mark.parametrize("headers", [
+    {"Origin": "null"},
+    {"Origin": "http://127.0.0.1:8765"},
+    {"Host": "evil.example:8765"},
+    {"Host": "127.0.0.1.evil.example"},
+])
+def test_cross_origin_requests_are_refused(install, headers):
+    with install.client() as c:
+        assert _reason(c.get("/engines", headers=headers)) == (403, "cross_origin")
+        assert _reason(_post(c, headers={**JSON, **headers})) == (403, "cross_origin")
+    assert install.xtts_intact()
+
+
+@pytest.mark.parametrize("host", ["localhost:8765", "127.0.0.1", "[::1]:8765", "LOCALHOST"])
+def test_loopback_host_names_are_accepted(install, host):
+    with install.client() as c:
+        assert c.get("/engines", headers={"Host": host}).status_code == 200
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Type": "text/plain"}, {"Content-Type": "application/x-www-form-urlencoded"}])
+def test_uninstall_needs_a_json_content_type(install, headers):
+    with install.client() as c:
+        assert _reason(_post(c, headers=headers)) == (415, "json_required")
+    assert install.xtts_intact()
+
+
+@pytest.mark.parametrize("payload", [b"", b"{}", b'{"confirm": "f5"}', b'{"confirm": "XTTS"}', b"[]", b"not json"])
+def test_uninstall_needs_the_matching_confirm(install, payload):
+    with install.client() as c:
+        r = c.post("/engines/xtts/uninstall", content=payload,
+                   headers={"Content-Type": "application/json; charset=utf-8"})
+    assert _reason(r) == (403, "confirm_mismatch")
+    assert install.xtts_intact()
+
+
+def test_unknown_engine(install):
+    with install.client() as c:
+        assert _reason(_post(c, "nope")) == (404, "unknown_engine")
+
+
+def test_not_managed(install):
+    with install.client(state_dir=install.root / "missing-state") as c:
+        assert _reason(_post(c)) == (409, "not_managed")
+        assert c.get("/engines").json()["managed"] is False
+    assert install.xtts_intact()
+
+
+def test_unsafe_models_dir(install):
+    install.config.models_dir = str(install.root)
+    with install.client() as c:
+        assert _reason(_post(c)) == (409, "unsafe_models_dir")
+    assert install.markers() == ["deps-classic", "engine-f5", "engine-xtts", "model-xtts"]
+
+
+def test_invalid_config(install):
+    install.mark("engine-qwen-0.6b")
+    install.config.qwen_models = {"qwen-0.6b": "x/..", "qwen-1.7b": "Qwen/Qwen3-TTS-12Hz-1.7B-Base"}
+    with install.client() as c:
+        assert _reason(_post(c, "qwen-0.6b")) == (409, "invalid_config")
+    assert (install.state / "engine-qwen-0.6b.done").exists()
+
+
+def test_active_engine(install):
+    with install.client() as c:
+        assert _reason(_post(c, "f5")) == (409, "active_engine")
+    assert (install.state / "engine-f5.done").exists()
+
+
+def test_check_order_401_before_403(install):
+    install.config.api_key = "secret"
+    with install.client(client=("192.0.2.10", 50000)) as c:
+        assert _post(c, headers={}).status_code == 401
+
+
+def test_check_order_403_before_415_before_confirm(install):
+    with install.client(client=("192.0.2.10", 50000)) as c:
+        assert _reason(_post(c, body={"confirm": "f5"}, headers={})) == (403, "not_local")
+    with install.client() as c:
+        assert _reason(_post(c, body={"confirm": "f5"}, headers={})) == (415, "json_required")
+
+
+def test_check_order_confirm_before_404_before_409(install):
+    missing = install.root / "missing-state"
+    with install.client(state_dir=missing) as c:
+        assert _reason(c.post("/engines/nope/uninstall", content=b"{}", headers=JSON)) == (403, "confirm_mismatch")
+        assert _reason(_post(c, "nope")) == (404, "unknown_engine")
+        assert _reason(_post(c, "f5")) == (409, "not_managed")
+
+
+def test_busy_while_another_uninstall_runs(install, monkeypatch):
+    install.mark("engine-moss")
+    entered, release = threading.Event(), threading.Event()
+    real = server_module.uninstall.uninstall
+
+    def blocking(*args, **kw):
+        entered.set()
+        assert release.wait(5)
+        return real(*args, **kw)
+
+    monkeypatch.setattr(server_module.uninstall, "uninstall", blocking)
+    answers = {}
+    with install.client() as c:
+        worker = threading.Thread(target=lambda: answers.setdefault("first", _post(c)))
+        worker.start()
+        assert entered.wait(5)
+        second = _post(c, "moss")
+        active = _post(c, "f5")
+        release.set()
+        worker.join(5)
+    assert _reason(second) == (409, "busy")
+    assert _reason(active) == (409, "active_engine")
+    assert answers["first"].status_code == 200
+    assert (install.state / "engine-moss.done").exists()
+
+
+def test_inventory_is_cached_until_an_uninstall_or_60_seconds(install, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(server_module, "_now", lambda: now[0])
+    with install.client() as c:
+        def xtts_bytes():
+            return {row["id"]: row for row in c.get("/engines").json()["engines"]}["xtts"]["model_bytes"]
+
+        assert xtts_bytes() == 100
+        install.file(f"{XTTS_HUB}/blobs/c", 7)
+        now[0] += 59
+        assert xtts_bytes() == 100
+        now[0] += 2
+        assert xtts_bytes() == 107
+        install.file(f"{XTTS_HUB}/blobs/d", 3)
+        assert xtts_bytes() == 107
+        assert _post(c).status_code == 200
+        assert xtts_bytes() == 0
+
+
+def test_inventory_started_before_an_uninstall_is_not_cached(install, monkeypatch):
+    monkeypatch.setattr(server_module, "_now", lambda: 1000.0)
+    entered, release = threading.Event(), threading.Event()
+    real = server_module.uninstall.inventory
+    calls = []
+
+    def gated(*args, **kw):
+        calls.append(1)
+        value = real(*args, **kw)
+        if len(calls) == 1:
+            entered.set()
+            assert release.wait(5)
+        return value
+
+    monkeypatch.setattr(server_module.uninstall, "inventory", gated)
+
+    def xtts_bytes(response):
+        return {row["id"]: row for row in response.json()["engines"]}["xtts"]["model_bytes"]
+
+    answers = {}
+    with install.client() as c:
+        worker = threading.Thread(target=lambda: answers.setdefault("early", c.get("/engines")))
+        worker.start()
+        assert entered.wait(5)
+        assert _post(c).status_code == 200
+        release.set()
+        worker.join(5)
+        fresh = c.get("/engines")
+    assert xtts_bytes(answers["early"]) == 100
+    assert xtts_bytes(fresh) == 0
+    assert len(calls) == 2

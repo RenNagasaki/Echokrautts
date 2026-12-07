@@ -382,3 +382,18 @@ def test_no_overlap_work_when_no_resampling_is_needed(fake_moss, tmp_path):
     worker.sample_rate = 48000
     list(worker.infer_stream("r.wav", "", "Text.", 1.0))
     assert worker._resampler.tail is None
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+def test_model_paths_are_weights_scratch_and_remote_code(tmp_path):
+    cfg = Config(models_dir=str(tmp_path))
+    code = tmp_path / "modules" / "transformers_modules"
+    assert moss_backend.model_paths(cfg, "moss") == [
+        tmp_path / "moss_tts_nano",
+        tmp_path / "moss_audio_tokenizer_nano",
+        tmp_path / "moss-scratch",
+        code / "moss_tts_nano",
+        code / "moss_audio_tokenizer_nano",
+    ]

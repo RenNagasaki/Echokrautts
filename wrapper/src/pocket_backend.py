@@ -86,10 +86,27 @@ def language_folder(config: Config, language: Optional[str] = None) -> str:
     raise ValueError(engines.unsupported_language_reason(engines.ENGINES["pocket"], config, code))
 
 
+POCKET_FALLBACK_REPO = "kyutai/pocket-tts-without-voice-cloning"
+"""Repo pocket-tts (4.0.1) falls back to when the configured weights cannot be
+loaded (``weights_path_without_voice_cloning``) and its default tokenizer; lands
+in the hub cache under models/."""
+
+
+def _models_root(config: Config) -> Path:
+    return config.models_path / "pocket"
+
+
 def _model_dir(config: Config) -> Path:
     """``models/pocket/<revision>`` — the revision in the path keeps a mirror
     switch from mixing files of two revisions."""
-    return config.models_path / "pocket" / str(config.pocket_revision)[:12]
+    return _models_root(config) / hfcache.safe_relative(str(config.pocket_revision)[:12])
+
+
+def model_paths(config: Config, engine_id: str = "pocket") -> list[Path]:
+    """Every path under ``models/`` Pocket's weights occupy: the whole
+    ``models/pocket`` folder (every revision and language ever fetched) and the
+    hub-cache folders of :data:`POCKET_FALLBACK_REPO`."""
+    return [_models_root(config), *hfcache.repo_cache_paths(config.models_path, POCKET_FALLBACK_REPO)]
 
 
 def _language_files(config: Config, folder: str) -> dict[str, Path]:

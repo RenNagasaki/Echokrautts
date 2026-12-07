@@ -119,3 +119,44 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   anderen fehlt das Feld. `/tts` ohne Transkript für die Referenz → **422** mit `omnivoice.no_ref_text`
   (Vorprüfung in `server.py` vor `admit()` über `Engine.resolve_ref_text`, `MissingRefText`;
   `Engine.stream` prüft noch einmal vor der Worker-Vergabe), nie 500 + Worker-Neubau.
+- **Engine-Deinstallation (2026-12-07, Plan `2026-12-07-engine-uninstall`):** `GET /engines` und
+  `POST /engines/{id}/uninstall` (Logik `src/uninstall.py`, Installationsstand `src/install_state.py`).
+  Zweck: eine NICHT aktive Engine ohne Neustart entfernen, um Platz freizugeben (das Plugin zeigt es im
+  Backend-Tab). `/health.features` enthält `"engines"`; ein 404 OHNE `detail.reason` heißt also
+  "Wrapper zu alt", ein 404 mit `reason: unknown_engine` eine unbekannte id.
+  - `GET /engines` -> `{managed, active, trash_bytes, engines: [{id, name, group, installed, active,
+    model_bytes, venv_bytes, removable, blocked_by, problem}]}` in `KNOWN_BACKENDS`-Reihenfolge.
+    `venv_bytes` = was das venv freigäbe (0, wenn eine andere installierte Engine der Gruppe es
+    behält). Gezählt wird nur, was Löschen wirklich frei macht: Dateien mit `os.lstat().st_nlink == 1`
+    (uv verlinkt venv-Dateien per Hardlink aus seinem Cache), Links nie verfolgt. Berechnet im Executor,
+    60 s bzw. bis zur nächsten Deinstallation gecacht; ein `GET`, das vor dem Ende einer Deinstallation
+    begann, liefert sein Ergebnis aus, legt es aber nicht in den Cache (Generationszähler).
+    `problem`: `null`, `unsafe_models_dir` (Modellordner = Laufwerkswurzel/Home/Wrapper-Ordner/dessen
+    Vorfahr; dann wird nichts gezählt) oder `invalid_config` (ein Config-Eintrag der Engine ist
+    ungültig, z. B. eine kaputte Qwen-Repo-id). `removable` = `managed` UND nicht aktiv UND
+    `problem == null` UND `blocked_by` leer UND (installiert ODER `model_bytes + venv_bytes > 0`).
+    **`model_bytes` NICHT über Zeilen summieren:** ist keine Qwen-Größe installiert, melden beide
+    Qwen-Zeilen denselben Ordner `models/qwen`, und ein verwaistes Gruppen-venv (kein Engine-Marker
+    der Gruppe) steht in jeder Engine-Zeile dieser Gruppe.
+  - `POST /engines/{id}/uninstall` mit `Content-Type: application/json` und `{"confirm": "<id>"}`.
+    Prüfreihenfolge: 401 (API-Key) -> 403 `not_local` (nur Loopback, auch `::ffff:127.0.0.1`) -> 403
+    `cross_origin` (JEDER `Origin`-Header, auch `null`; `Host` nicht localhost/127.0.0.1/[::1]) -> 415
+    `json_required` -> 403 `confirm_mismatch` -> 404 `unknown_engine` -> 409 `not_managed` (kein
+    `.state`, z. B. Docker) / `unsafe_models_dir` / `invalid_config` -> 409 `active_engine` (auch jedes
+    Ziel, das `sys.prefix` enthält) -> 409 `busy`. Fehlerform `{"detail": {"reason", "message"}}`.
+    **Warum so streng:** `api_key` ist per Default leer; ohne Origin-/Content-Type-Prüfung könnte jede
+    Webseite im Browser des Nutzers per `fetch` ohne Preflight eine Engine löschen. Hinter einem
+    lokalen Reverse-Proxy ist die Loopback-Prüfung wertlos (jeder Aufrufer sieht lokal aus).
+  - Antwort `{engine, status: ok|partial, freed_bytes, disk: [{path, free_before, free_after}] je
+    Laufwerk, removed, left: [{path, root, reason, bytes}], markers}`. `left`-Gründe: `rename_failed`,
+    `trash_failed`, `trash_pending`, `foreign_trash`, `marker_failed`, `outside_models_dir`,
+    `shared_root`, `contains_shared`. `rename_failed` und `trash_failed` (Papierkorb ließ sich nicht
+    anlegen, z. B. schreibgeschützter Ordner; das Ziel bleibt intakt) tragen zusätzlich `error` (Text
+    der OS-Meldung). `marker_failed`: ein Marker ließ sich nicht löschen → KEIN Ziel wird angefasst,
+    jedes steht mit diesem Grund in `left` (bereits gelöschte Marker bleiben weg).
+    **`freed_bytes` enthält auch Bytes, die noch im Papierkorb liegen** (`trash_pending`, z. B.
+    gesperrte Datei unter Windows): sie sind erst nach dem nächsten Leeren wirklich frei. Wer
+    `freed_bytes` mit `free_after - free_before` vergleicht, zieht die `trash_pending`-Bytes vorher
+    ab. `free_before`/`free_after` sind `null`, wenn das OS den freien Platz nicht liefern kann; das
+    Ergebnis kommt trotzdem.
+  - Ablauf und Regeln (was wem gehört, Marker zuerst, Papierkorb): `docs/claude/engine-uninstall.md`.

@@ -41,6 +41,7 @@ from .config import Config
 from .inline_ref import ConditioningCache, InlineReference
 from .moss_audio import ContractResampler
 from .moss_common import DEFAULT_SAMPLE_RATE, MossWorkerBase
+from .moss_backend import scratch_dir
 
 # The two Hugging Face repos holding the exported graphs. Separate from the
 # PyTorch ones, and about 763 MB together against 312 MB for the checkpoints —
@@ -56,6 +57,12 @@ ONNX_DIRNAME = "moss_onnx"
 
 def onnx_model_dir(config: Config) -> Path:
     return Path(config.models_path) / ONNX_DIRNAME
+
+
+def model_paths(config: Config, engine_id: str = "moss") -> list[Path]:
+    """The ONNX graphs' folder; the vendor downloads both repos into it with
+    ``local_dir``, nothing goes to the hub cache."""
+    return [onnx_model_dir(config)]
 
 
 def download_model(config: Config) -> Path:
@@ -143,7 +150,7 @@ class MossOnnxWorker(MossWorkerBase):
         self._runtime = runtime.OnnxTtsRuntime(
             model_dir=str(onnx_model_dir(config)),
             thread_count=threads,
-            output_dir=str(Path(config.models_path) / "moss-scratch"),
+            output_dir=str(scratch_dir(config)),
         )
         ndjson.log_once(i18n.t("engine.loaded_threads", name="MOSS-TTS-Nano (ONNX)", threads=threads))
 

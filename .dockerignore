@@ -19,6 +19,7 @@ wrapper/samples
 wrapper/tests
 wrapper/conftest.py
 wrapper/*.zip
+**/.echokrautts-trash
 
 # Docs and one-click starters are for the bare-metal install, not the image.
 README.md

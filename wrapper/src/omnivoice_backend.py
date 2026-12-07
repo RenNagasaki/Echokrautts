@@ -38,10 +38,35 @@ WARMUP_TEXT = "Hallo."
 WARMUP_STEPS = 8
 
 
+OMNIVOICE_TOKENIZER_FALLBACK = "eustlb/higgs-audio-v2-tokenizer"
+"""Repo omnivoice (0.2.1) fetches its audio tokenizer from when the model folder
+has no ``audio_tokenizer/`` subfolder; lands in the hub cache under models/."""
+
+
+def _models_root(config: Config) -> Path:
+    return config.models_path / "omnivoice"
+
+
+def _repo(config: Config) -> str:
+    return hfcache.safe_relative(str(config.omnivoice_model))
+
+
 def _model_dir(config: Config) -> Path:
     """Local snapshot (``models/omnivoice/<repo name>``): ``local_dir``, no HF
     cache symlinks, a folder a user can find and delete by hand."""
-    return config.models_path / "omnivoice" / str(config.omnivoice_model).split("/")[-1]
+    return _models_root(config) / _repo(config).split("/")[-1]
+
+
+def model_paths(config: Config, engine_id: str = "omnivoice") -> list[Path]:
+    """Every path under ``models/`` OmniVoice's weights occupy: the whole
+    ``models/omnivoice`` folder, plus the hub-cache folders of the configured
+    repo (the worker loads the repo id when the snapshot is missing) and of
+    :data:`OMNIVOICE_TOKENIZER_FALLBACK`."""
+    return [
+        _models_root(config),
+        *hfcache.repo_cache_paths(config.models_path, _repo(config)),
+        *hfcache.repo_cache_paths(config.models_path, OMNIVOICE_TOKENIZER_FALLBACK),
+    ]
 
 
 def _load_model(source: str, dtype: str):
@@ -82,7 +107,7 @@ class OmniVoiceWorker:
             hfcache.use_models_dir(config)  # before transformers is imported
             model_factory = _load_model
         local = _model_dir(config)
-        source = str(local) if (local / "config.json").is_file() else str(config.omnivoice_model)
+        source = str(local) if (local / "config.json").is_file() else _repo(config)
         self._model = model_factory(source, str(config.omnivoice_dtype))
         sr = getattr(self._model, "sampling_rate", None)
         if isinstance(sr, int) and not isinstance(sr, bool) and sr > 0:
@@ -196,7 +221,7 @@ def download_model(config: Config) -> None:
     """Fetch OmniVoice into ``models/omnivoice/<name>``. Idempotent."""
     config.models_path.mkdir(parents=True, exist_ok=True)
     hfcache.use_models_dir(config)
-    repo = str(config.omnivoice_model)
+    repo = _repo(config)
     mp = progress.ModelProgress()
     mp.stage(f"{repo.split('/')[-1]}: ")
     ndjson.log(i18n.t("model.loading", name=repo))

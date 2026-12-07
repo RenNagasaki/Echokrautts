@@ -142,3 +142,46 @@ def test_main_reports_a_failed_download(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert '"key": "model.download_failed"' in out
     assert "network down" in out
+
+
+# ------------------------------------------------------------- on-disk paths
+
+
+def _hub(base, repo):
+    folder = "models--" + repo.replace("/", "--")
+    return [base / folder, base / ".locks" / folder]
+
+
+def test_model_paths_list_every_language_repo_plus_base_and_vocoder(tmp_path):
+    paths = models.model_paths(Config(models_dir=str(tmp_path)), "f5")
+    assert paths == [
+        *_hub(tmp_path, "hvoss-techfak/F5-TTS-German"),
+        *_hub(tmp_path, "RASPIAUDIO/F5-French-MixedSpeakers-reduced"),
+        *_hub(tmp_path, "Jmica/F5TTS"),
+        *_hub(tmp_path, "SWivid/F5-TTS"),
+        *_hub(tmp_path, "charactr/vocos-mel-24khz"),
+    ]
+
+
+def test_model_paths_list_a_repo_shared_by_two_languages_once(tmp_path):
+    languages = {
+        "en": {"arch": "F5TTS_v1_Base"},
+        "de": {"hf_repo": "org/shared", "ckpt_file": "a.pt"},
+        "fr": {"hf_repo": "org/shared", "ckpt_file": "b.pt"},
+    }
+    paths = models.model_paths(Config(models_dir=str(tmp_path), languages=languages), "f5")
+    assert paths == [
+        *_hub(tmp_path, "org/shared"),
+        *_hub(tmp_path, "SWivid/F5-TTS"),
+        *_hub(tmp_path, "charactr/vocos-mel-24khz"),
+    ]
+
+
+def test_a_repo_id_leaving_models_is_refused_by_paths_and_download(tmp_path, fake_hf):
+    languages = {"de": {"hf_repo": "x/..", "ckpt_file": "model.pt"}}
+    cfg = Config(models_dir=str(tmp_path), languages=languages, language="en")
+    with pytest.raises(ValueError):
+        models.model_paths(cfg, "f5")
+    with pytest.raises(ValueError):
+        models.resolve_model(cfg, "de")
+    assert fake_hf == []

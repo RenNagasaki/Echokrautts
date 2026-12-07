@@ -102,6 +102,7 @@ def resolve_model(config: Config, language: Optional[str] = None) -> ResolvedMod
     repo = entry.get("hf_repo")
     if not repo:
         return ResolvedModel(arch=arch)
+    repo = hfcache.safe_relative(repo)
 
     from huggingface_hub import hf_hub_download  # lazy
 
@@ -116,6 +117,25 @@ def resolve_model(config: Config, language: Optional[str] = None) -> ResolvedMod
             repo_id=repo, filename=entry["vocab_file"], cache_dir=cache_dir
         )
     return ResolvedModel(arch=arch, ckpt_file=ckpt, vocab_file=vocab)
+
+
+F5_BASE_REPO = "SWivid/F5-TTS"
+"""Base checkpoints, fetched by f5-tts itself into ``hf_cache_dir`` (= models/):
+``cached_path("hf://SWivid/F5-TTS/...")`` in ``F5TTS.__init__`` (f5-tts 1.2.0)."""
+F5_VOCODER_REPO = "charactr/vocos-mel-24khz"
+"""Vocos vocoder, ``hf_hub_download(cache_dir=hf_cache_dir)`` in
+``utils_infer.load_vocoder``; every F5 load fetches it, finetunes included."""
+
+
+def model_paths(config: Config, engine_id: str = "f5") -> list[Path]:
+    """Every path under ``models/`` that F5's weights occupy: the hub-cache folders
+    of each configured language's ``hf_repo``, the base model and the vocoder.
+    ``ValueError`` for a repo id that could leave ``models/``."""
+    repos = [entry["hf_repo"] for entry in config.languages.values() if entry.get("hf_repo")]
+    paths: list[Path] = []
+    for repo in dict.fromkeys([*repos, F5_BASE_REPO, F5_VOCODER_REPO]):
+        paths.extend(hfcache.repo_cache_paths(config.models_path, repo))
+    return paths
 
 
 def download_all(config: Config, languages: Optional[list[str]] = None) -> None:

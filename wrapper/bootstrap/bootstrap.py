@@ -34,19 +34,19 @@ from pathlib import Path
 WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
-from src import engines, gpu_detect, i18n, instance, ndjson, procutil  # noqa: E402
+from src import engines, gpu_detect, i18n, install_state, instance, ndjson, procutil  # noqa: E402
 from src.config import load_config, omnivoice_steps_reason, rocm_conv_reason  # noqa: E402
 
 TOTAL_STEPS = 6
 STATE_DIR = WRAPPER_ROOT / ".state"
 UV_DIR = WRAPPER_ROOT / ".uv"
-VENV_DIR = WRAPPER_ROOT / ".venv"
+VENV_DIR = install_state.venv_dir(WRAPPER_ROOT, engines.CLASSIC_GROUP)
 
 
 def _env_dir(group: str = engines.CLASSIC_GROUP) -> Path:
-    """The venv of a group. ``classic`` keeps the historical ``.venv`` so every
-    existing install stays valid; any other group gets ``.venv-<group>``."""
-    return VENV_DIR if group == engines.CLASSIC_GROUP else WRAPPER_ROOT / f".venv-{group}"
+    """The venv of a group (``install_state.venv_dir``); ``VENV_DIR`` stays the
+    classic one so tests can redirect it on its own."""
+    return VENV_DIR if group == engines.CLASSIC_GROUP else install_state.venv_dir(WRAPPER_ROOT, group)
 
 UV_RELEASE = "https://github.com/astral-sh/uv/releases/latest/download"
 UV_ASSETS = {
@@ -200,9 +200,33 @@ def _stop_stale_processes(wait: float = 10.0) -> None:
         ndjson.log(i18n.t("boot.stale_failed", error=exc), level="warning")
 
 
+def _purge_trash(config) -> None:
+    """Delete what an interrupted engine uninstall left in its trash folders.
+
+    Runs after ``_claim_install_folder``, so nothing from this folder still holds
+    a file open. Never fatal: a leftover only costs disk space until next time.
+    """
+    stayed: list[Path] = []
+    try:
+        for root in install_state.trash_roots(config.models_path, WRAPPER_ROOT):
+            stayed += install_state.purge_trash(root)
+    except Exception as exc:  # noqa: BLE001 - best effort, see docstring
+        ndjson.log(f"trash purge failed: {exc}", level="warning")
+        return
+    if stayed:
+        ndjson.log(
+            f"trash purge: {len(stayed)} entries stayed ({', '.join(str(p) for p in stayed)})",
+            level="warning",
+        )
+
+
 # --------------------------------------------------------------------- state
 def _marker(name: str) -> Path:
-    return STATE_DIR / f"{name}.done"
+    return install_state.marker_path(STATE_DIR, name)
+
+
+def _step_name(marker: str) -> str:
+    return marker[: -len(install_state.DONE_SUFFIX)]
 
 
 def _is_done(name: str) -> bool:
@@ -214,32 +238,20 @@ def _clear_done(name: str) -> None:
 
 
 def _deps_marker(group: str) -> str:
-    """venv of ``group`` built and its foundation (torch, transformers) verified."""
-    return f"deps-{group}"
+    return _step_name(install_state.deps_marker(group))
 
 
 def _engine_marker(engine_id: str) -> str:
-    """Engine package installed into its group's venv and verified importable."""
-    return f"engine-{engine_id}"
+    return _step_name(install_state.engine_marker(engine_id))
 
 
 def _model_marker(spec: "engines.EngineSpec", language: str, config=None) -> str:
-    """Weights on disk — per language for engines with one model per language,
-    and per variant (``spec.model_variant``, e.g. Pocket's layers + revision;
-    long values such as a commit are cut to 12 characters)."""
-    marker = f"model-{spec.id}-{language}" if spec.per_language else f"model-{spec.id}"
-    if config is not None:
-        for field in spec.model_variant:
-            marker += f"-{str(getattr(config, field))[:12]}"
-    return marker
+    return _step_name(install_state.model_marker(spec, language, config))
 
 
 def _clear_model_markers(spec: "engines.EngineSpec") -> None:
-    if spec.per_language:
-        for marker in STATE_DIR.glob(f"model-{spec.id}-*.done"):
-            marker.unlink(missing_ok=True)
-    else:
-        _clear_done(_model_marker(spec, ""))
+    for marker in STATE_DIR.glob(install_state.model_marker_glob(spec)):
+        marker.unlink(missing_ok=True)
 
 
 LEGACY_ENGINES = ("f5", "xtts", "moss")
@@ -419,7 +431,7 @@ def step_python(version: str) -> None:
 
 def step_detect(config) -> gpu_detect.Detection:
     index, step = 3, "detect"
-    cache = STATE_DIR / "detection.json"
+    cache = install_state.detection_path(STATE_DIR)
     ndjson.progress(index, TOTAL_STEPS, step, i18n.t("step.detecting"))
     det = gpu_detect.detect_backend(config)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -1204,6 +1216,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(argv)
         _claim_install_folder()
+        _purge_trash(config)
         step_uv()
         step_python(config.python_version)
         det = step_detect(config)

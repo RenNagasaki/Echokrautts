@@ -116,6 +116,46 @@ def use_models_dir(config: Config) -> None:
     cache = str(config.models_path)
     os.environ["HF_HOME"] = cache
     os.environ["HF_HUB_CACHE"] = cache
-    os.environ["HF_MODULES_CACHE"] = str(Path(cache) / "modules")
+    os.environ["HF_MODULES_CACHE"] = str(modules_cache(config.models_path))
     if config.hf_endpoint:
         os.environ["HF_ENDPOINT"] = config.hf_endpoint
+
+
+TRANSFORMERS_MODULES = "transformers_modules"
+"""Folder transformers writes ``trust_remote_code`` model code into, below ``HF_MODULES_CACHE``."""
+
+
+def modules_cache(models_path: Path) -> Path:
+    """``HF_MODULES_CACHE`` as :func:`use_models_dir` sets it."""
+    return Path(models_path) / "modules"
+
+
+def remote_code_dir(models_path: Path) -> Path:
+    """Where a ``trust_remote_code`` model loaded from local folder ``<name>`` keeps
+    its code: ``<this>/<name>`` (transformers names the module after the folder)."""
+    return modules_cache(models_path) / TRANSFORMERS_MODULES
+
+
+def safe_relative(value: str) -> str:
+    """``value`` (a repo id or revision from the config) unchanged when it can only
+    name a folder BELOW the one it is joined to; ``ValueError`` otherwise.
+
+    Each ``/`` segment must be non-empty and neither ``.`` nor ``..``; a ``\\`` or
+    ``:`` is refused too, because on Windows either one lets a join leave the
+    folder (``x\\..``, a drive letter ``C:``).
+    """
+    text = str(value)
+    for segment in text.split("/"):
+        if segment in ("", ".", "..") or "\\" in segment or ":" in segment:
+            raise ValueError(f"invalid repo id or revision {text!r}: segment {segment!r} is not allowed")
+    return text
+
+
+def repo_cache_paths(models_path: Path, repo_id: str) -> list[Path]:
+    """The hub-cache folders of model repo ``repo_id`` under ``models_path``:
+    ``models--<org>--<name>`` and its lock folder ``.locks/models--<org>--<name>``
+    (the layout ``hf_hub_download``/``snapshot_download`` use with ``cache_dir``
+    or ``HF_HUB_CACHE`` = ``models_path``). Paths are returned whether or not they exist."""
+    folder = "models--" + safe_relative(repo_id).replace("/", "--")
+    base = Path(models_path)
+    return [base / folder, base / ".locks" / folder]

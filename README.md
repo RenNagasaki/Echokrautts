@@ -328,6 +328,8 @@ no CDN, works offline and inside the container.
 | `POST /speaker-embedding` | `{"audio": <base64 PCM s16le 24 kHz mono>}` → `{"embedding": [...], "encoder", "dim", "seconds"}`. L2-normalised speaker vector from the active engine's own encoder (Qwen x-vector, XTTS speaker encoder), nothing stored. 1–30 s, one at a time; `501` for engines without an encoder (F5, MOSS, Pocket). Vectors of different `encoder` names are not comparable. `/health` reports `speaker_embedding` + `speaker_encoder`. |
 | `GET /health`        | Backend/device/worker/queue status, `rate_limit` usage, `inline_reference` (inline `ref_audio` supported) and `asr_check`. |
 | `POST /shutdown`     | Graceful shutdown.                                                 |
+| `GET /engines`       | Every known engine with the disk space each one would free (`model_bytes`, `venv_bytes`, `removable`). Loopback only. |
+| `POST /engines/{id}/uninstall` | Removes one engine that is NOT the active one (its weights; its venv only when no other installed engine shares it). Loopback only, `Content-Type: application/json`, body `{"confirm": "<id>"}`, any `Origin` header is refused. Returns `freed_bytes` and the free space before/after. Not available in Docker (`409 not_managed`). |
 
 **Request body:** `text` and **exactly one** reference — `sample` (voice name) or an inline
 reference (below) — plus optional `language`, `ref_text`, `speed` (0 < s ≤ 3) and `nfe_step`
