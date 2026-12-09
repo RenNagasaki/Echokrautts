@@ -1,7 +1,10 @@
 # Echokrautts
 
-A lightweight, plug-and-play Python wrapper around three **voice-cloning TTS** engines —
-[F5-TTS](https://github.com/SWivid/F5-TTS), [XTTS-v2](https://huggingface.co/coqui/XTTS-v2) and
+A lightweight, plug-and-play Python wrapper around seven **voice-cloning TTS** engines —
+[OmniVoice](https://github.com/k2-fsa/OmniVoice),
+[Qwen3-TTS 1.7B and 0.6B](https://github.com/andimarafioti/faster-qwen3-tts),
+[XTTS-v2](https://huggingface.co/coqui/XTTS-v2), [F5-TTS](https://github.com/SWivid/F5-TTS),
+[Pocket TTS](https://github.com/kyutai-labs/pocket-tts) and the CPU-friendly
 [MOSS-TTS-Nano](https://github.com/OpenMOSS/MOSS-TTS-Nano) —
 that a host application (e.g. a C#/Dalamud plugin) starts as a **separate process** and drives
 over stdout (NDJSON events) and HTTP (streaming PCM). It provides zero-shot voice cloning with
