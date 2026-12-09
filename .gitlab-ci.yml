@@ -9,6 +9,8 @@
 include:
   - project: private/claude
     file: tools/ci/privacy-gate.gitlab-ci.yml
+  - project: private/claude
+    file: tools/ci/github-about.gitlab-ci.yml
 
 stages:
   - test
