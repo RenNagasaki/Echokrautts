@@ -69,8 +69,11 @@ container image applies the same pin and the same re-pin/uninstall, verified at 
 
 The container is the same wrapper, minus the bootstrap: `uv`, the Python pin, GPU detection and the
 dependency install all happened at **build** time. What is left at runtime is downloading the model
-weights into the volume and serving. **Both engines are in every image** — which one runs is one
-environment variable, so switching engine or language is a restart, never a reinstall.
+weights into the volume and serving. **Every image holds three of the seven engines: XTTS-v2, F5-TTS
+and MOSS-TTS-Nano.** Which of them runs is one environment variable, so switching between them (or
+F5's language) is a restart, never a reinstall. OmniVoice, Qwen3-TTS (0.6B and 1.7B) and Pocket TTS
+are **not** in the image: they run only with the native install ([Quick start](#quick-start)), and
+`F5W_TTS_BACKEND` set to one of them gives a container that cannot serve.
 
 ### Images
 
@@ -111,7 +114,7 @@ Pin a version with `ECHOKRAUTTS_TAG=0.0.0.6 docker compose up -d`.
 | Container path | What belongs there | If you skip it |
 | --- | --- | --- |
 | `/data/samples` | Your voice samples. Either `<name>.wav` (also `.flac`/`.mp3`) or a folder `<name>/` holding several clips of the same voice — one is picked at random per request. The request only uses the **stem**, so `X`, `X.wav` and `X.mp3` all resolve to the same voice. Empty on first start → the container fetches the [Echokraut voice pack](#voice-samples) into it. | The voice pack is re-downloaded on every `docker run` and lost with the container. |
-| `/data/models` | Model weights plus the HuggingFace and Coqui caches. Deliberately **not** baked into the image: both engines ship non-commercially licensed weights (F5 finetunes CC-BY-NC-4.0, XTTS-v2 CPML), so the container fetches the active backend's weights on first start. | Works, but every `docker run` re-downloads several GB into the container's throwaway layer. |
+| `/data/models` | Model weights plus the HuggingFace and Coqui caches. Deliberately **not** baked into the image: F5 and XTTS ship non-commercially licensed weights (F5 finetunes CC-BY-NC-4.0, XTTS-v2 CPML), so the container fetches the active backend's weights on first start: F5 about 5 GB (all four language finetunes), XTTS about 2 GB, MOSS about 1 GB (model, codec and its ONNX export). | Works, but every `docker run` re-downloads up to several GB into the container's throwaway layer. |
 
 **Port.** The server listens on `8765` inside the container (`EXPOSE 8765`); publish it with
 `-p 8765:8765` or the compose `ports:` entry. Change the *inside* port with `F5W_PORT` only if you
@@ -194,7 +197,8 @@ docker compose pull && docker compose up -d    # update — the volumes survive
 ```
 
 The entrypoint only downloads the **active** backend's weights (F5 pulls all four language
-finetunes, XTTS one multilingual model). Switch backend later and the next start fetches what is
+finetunes, XTTS one multilingual model, MOSS the model, its codec and the ONNX graphs of its faster
+runtime; a failed ONNX download only costs speed, MOSS then runs on PyTorch). Switch backend later and the next start fetches what is
 missing; nothing is re-downloaded twice. `ECHOKRAUTTS_SKIP_DOWNLOAD=1` suppresses the step entirely,
 e.g. when the volume was filled by hand.
 
