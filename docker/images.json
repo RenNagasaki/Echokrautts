@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "registry": "ghcr.io/rennagasaki/echokrautts",
+  "images": [
+    {"engine": "omnivoice", "variant": "cuda", "gpu_backend": "cuda", "runtime_gpu_backend": "auto", "torch_index": "https://download.pytorch.org/whl/cu128", "torch": "2.7.0", "aliases": ["latest"]},
+    {"engine": "omnivoice", "variant": "rocm", "gpu_backend": "rocm", "runtime_gpu_backend": "rocm", "torch_index": "https://download.pytorch.org/whl/rocm6.4", "torch": "2.8.0", "aliases": ["latest-rocm"]},
+    {"engine": "qwen-1.7b", "variant": "cuda", "gpu_backend": "cuda", "runtime_gpu_backend": "auto", "torch_index": "https://download.pytorch.org/whl/cu128", "torch": "2.7.0", "aliases": []},
+    {"engine": "qwen-1.7b", "variant": "rocm", "gpu_backend": "rocm", "runtime_gpu_backend": "rocm", "torch_index": "https://download.pytorch.org/whl/rocm6.4", "torch": "2.8.0", "aliases": []},
+    {"engine": "qwen-0.6b", "variant": "cuda", "gpu_backend": "cuda", "runtime_gpu_backend": "auto", "torch_index": "https://download.pytorch.org/whl/cu128", "torch": "2.7.0", "aliases": []},
+    {"engine": "qwen-0.6b", "variant": "rocm", "gpu_backend": "rocm", "runtime_gpu_backend": "rocm", "torch_index": "https://download.pytorch.org/whl/rocm6.4", "torch": "2.8.0", "aliases": []},
+    {"engine": "xtts", "variant": "cuda", "gpu_backend": "cuda", "runtime_gpu_backend": "auto", "torch_index": "https://download.pytorch.org/whl/cu128", "torch": "2.7.0", "aliases": []},
+    {"engine": "xtts", "variant": "rocm", "gpu_backend": "rocm", "runtime_gpu_backend": "rocm", "torch_index": "https://download.pytorch.org/whl/rocm6.4", "torch": "2.8.0", "aliases": []},
+    {"engine": "f5", "variant": "cuda", "gpu_backend": "cuda", "runtime_gpu_backend": "auto", "torch_index": "https://download.pytorch.org/whl/cu128", "torch": "2.7.0", "aliases": []},
+    {"engine": "f5", "variant": "rocm", "gpu_backend": "rocm", "runtime_gpu_backend": "rocm", "torch_index": "https://download.pytorch.org/whl/rocm6.4", "torch": "2.8.0", "aliases": []},
+    {"engine": "pocket", "variant": "cpu", "gpu_backend": "cpu", "runtime_gpu_backend": "cpu", "torch_index": "https://download.pytorch.org/whl/cpu", "torch": "2.7.0", "aliases": ["latest-cpu"]},
+    {"engine": "moss", "variant": "cpu", "gpu_backend": "cpu", "runtime_gpu_backend": "cpu", "torch_index": "https://download.pytorch.org/whl/cpu", "torch": "2.7.0", "aliases": []}
+  ]
+}

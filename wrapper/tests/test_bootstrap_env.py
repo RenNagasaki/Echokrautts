@@ -100,3 +100,15 @@ def test_parent_pid_is_not_clobbered_by_bulk_forwarding(bootstrap, monkeypatch, 
 
     explicit = bootstrap._server_env(Config(parent_pid=99, models_dir=str(tmp_path / "models")))
     assert explicit["F5W_PARENT_PID"] == "99"
+
+
+def test_server_env_carries_the_omnivoice_runtime_env(bootstrap, monkeypatch, tmp_path):
+    monkeypatch.delenv("USE_HUB_KERNELS", raising=False)
+    env = bootstrap._server_env(Config(tts_backend="omnivoice", models_dir=str(tmp_path / "models")))
+    assert env["USE_HUB_KERNELS"] == "0"
+
+
+def test_server_env_of_qwen_has_no_hub_kernel_switch(bootstrap, monkeypatch, tmp_path):
+    monkeypatch.delenv("USE_HUB_KERNELS", raising=False)
+    env = bootstrap._server_env(Config(tts_backend="qwen-0.6b", models_dir=str(tmp_path / "models")))
+    assert "USE_HUB_KERNELS" not in env

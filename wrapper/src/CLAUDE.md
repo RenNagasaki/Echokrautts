@@ -16,6 +16,12 @@ HTTP-Schicht `docs/claude/http-api.md`, Engines `docs/claude/engines.md`, MOSS `
   venv-Gruppen: `classic` (f5/xtts/moss/pocket, `.venv`), `qwen` (`.venv-qwen`), `omnivoice`
   (`.venv-omnivoice`), `cpu` (`.venv-cpu`: Pocket auf rocm_win via `cpu_venv_on`; venv immer über
   `group_for(spec, backend)`); `_CUDA_GPUS` = GPU-only ohne CPU-Rückfall (Qwen, OmniVoice).
+  `EngineSpec.runtime_env` = Umgebung, die der Server der Engine braucht (OmniVoice
+  `USE_HUB_KERNELS=0`); Bootstrap `_server_env` und Container lesen sie nur hier.
+  `install_refusal(spec, backend, config)` = die EINE Ablehnungskette vor dem ersten Byte (Gerät,
+  Sprache, OmniVoice-Schritte, rocm_conv), genutzt von `bootstrap.step_deps` und `src/container.py`.
+- `src/container.py` — nur Standardbibliothek, läuft im Docker-Image mit dem SYSTEM-Python
+  (`check`/`env`/`download`/`venv`), liest `/app/docker/images.json`. Details `docker/CLAUDE.md`.
 - `src/omnivoice_backend.py` — OmniVoice (Details `docs/claude/engines.md` › OmniVoice). Schrittzahl
   ist die Startoption `omnivoice_steps` (4..64, Default 16). `_coerce` parst sie nur (ein
   unlesbarer Wert bleibt stehen, kein Fehler); den Bereich prüft die reine Funktion

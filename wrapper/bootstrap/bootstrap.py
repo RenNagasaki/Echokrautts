@@ -35,7 +35,7 @@ WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
 from src import engines, gpu_detect, i18n, install_state, instance, ndjson, procutil  # noqa: E402
-from src.config import load_config, omnivoice_steps_reason, rocm_conv_reason  # noqa: E402
+from src.config import load_config  # noqa: E402
 
 TOTAL_STEPS = 6
 STATE_DIR = WRAPPER_ROOT / ".state"
@@ -677,14 +677,7 @@ def step_deps(config, det: gpu_detect.Detection) -> None:
     """
     index, step = 4, "deps"
     spec = engines.spec_for(config.tts_backend)
-    # Before a single byte is downloaded: Qwen on a machine without a usable
-    # GPU would be gigabytes for an engine that cannot run there.
-    # The same for a language the engine has no model for (Pocket: no Japanese).
-    reason = engines.unsupported_device_reason(spec, det.backend) or engines.unsupported_language_reason(spec, config)
-    if not reason and spec.group == engines.OMNIVOICE_GROUP:
-        reason = omnivoice_steps_reason(config)
-    if not reason and det.backend == "rocm_win":
-        reason = rocm_conv_reason(config)
+    reason = engines.install_refusal(spec, det.backend, config)
     if reason:
         raise FatalError(reason)
     group = engines.group_for(spec, det.backend)
@@ -1172,10 +1165,8 @@ def _server_env(config) -> dict:
     env["COQUI_TOS_AGREED"] = "1"
     env["TTS_HOME"] = str(config.models_path)
     spec = engines.ENGINES.get(config.tts_backend)
-    if spec is not None and spec.group == engines.OMNIVOICE_GROUP:
-        # transformers 5 would otherwise load the liger hub kernels, which need
-        # triton (absent on Windows).
-        env["USE_HUB_KERNELS"] = "0"
+    if spec is not None:
+        env.update(spec.runtime_env)
     return env
 
 
@@ -1208,13 +1199,47 @@ def step_serve(config, backend: str = "") -> int:
     return _popen_forward(cmd, env)
 
 
+def verify_installed(config) -> None:
+    """Re-run the install verification of the active engine's venv; raises.
+
+    The last build step of a Docker image, where the venv was copied from the
+    builder stage: installs nothing, takes no lock and writes nothing (no
+    ``.state``, no detection cache), so the image carries none of it.
+    """
+    det = gpu_detect.detect_backend(config)
+    spec = engines.spec_for(config.tts_backend)
+    group = engines.group_for(spec, det.backend)
+    if group == engines.CPU_GROUP:
+        det = gpu_detect.cpu_detection()
+    py = _venv_python(group)
+    if not py.exists():
+        raise FatalError(f"verify-only: no venv for {spec.name} at {py.parent.parent}")
+    _verify_group(str(py), config, det.torch_version or config.torch_version, [spec.id], group)
+    ndjson.log(f"verify-only: {spec.name} in {py.parent.parent} verified on {det.backend}")
+
+
 # ---------------------------------------------------------------------- main
+INSTALL_ONLY = "--install-only"
+"""Install and verify the active engine, then exit: no model download, no server."""
+VERIFY_ONLY = "--verify-only"
+"""Verify the installed venv of the active engine (``verify_installed``), then exit."""
+
+
 def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    install_only = INSTALL_ONLY in args
+    verify_only = VERIFY_ONLY in args
+    args = [a for a in args if a not in (INSTALL_ONLY, VERIFY_ONLY)]
     ndjson.starting()
     # Guarantee no orphaned server/VRAM if we die for any reason (SPEC §13.2).
     _install_kill_on_close_job()
     try:
-        config = load_config(argv)
+        if install_only and verify_only:
+            raise FatalError(f"{INSTALL_ONLY} and {VERIFY_ONLY} exclude each other")
+        config = load_config(args)
+        if verify_only:
+            verify_installed(config)
+            return 0
         _claim_install_folder()
         _purge_trash(config)
         step_uv()
@@ -1222,6 +1247,9 @@ def main(argv: list[str] | None = None) -> int:
         det = step_detect(config)
         _migrate_legacy_markers(config)
         step_deps(config, det)
+        if install_only:
+            ndjson.log(f"install-only: {config.tts_backend} installed on {det.backend}, model and server skipped")
+            return 0
         step_model(config, det.backend)
         return step_serve(config, det.backend)
     except FatalError as exc:

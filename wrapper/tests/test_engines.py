@@ -112,3 +112,50 @@ def test_engines_in_follows_the_backend():
     assert [s.id for s in engines.engines_in("classic", "rocm_win")] == ["f5", "xtts", "moss"]
     assert [s.id for s in engines.engines_in("classic", "cuda")] == ["f5", "xtts", "moss", "pocket"]
     assert engines.engines_in("cpu", "cuda") == []
+
+
+def test_runtime_env_only_omnivoice_turns_hub_kernels_off():
+    envs = {spec.id: dict(spec.runtime_env) for spec in engines.ENGINES.values() if spec.runtime_env}
+    assert envs == {"omnivoice": {"USE_HUB_KERNELS": "0"}}
+
+
+def test_specs_stay_hashable():
+    assert len({hash(spec) for spec in engines.ENGINES.values()}) == len(engines.ENGINES)
+
+
+@pytest.fixture
+def _english():
+    from src import i18n
+
+    before = i18n.active()
+    i18n.set_language("en")
+    yield
+    i18n.set_language(before)
+
+
+@pytest.mark.parametrize("engine_id, backend, overrides, catalog_key", [
+    ("qwen-0.6b", "cpu", {}, "boot.unsupported_device"),
+    ("omnivoice", "directml", {}, "boot.unsupported_device"),
+    ("omnivoice", "cpu", {"omnivoice_steps": 3}, "boot.unsupported_device"),
+    ("pocket", "cpu", {"language": "ja"}, "boot.unsupported_language"),
+    ("omnivoice", "cuda", {"omnivoice_steps": 3}, "config.omnivoice_steps_invalid"),
+    ("f5", "rocm_win", {"rocm_conv": "fast"}, "config.rocm_conv_invalid"),
+])
+def test_install_refusal_names_the_first_rule_that_fails(engine_id, backend, overrides, catalog_key, _english):
+    from src.config import Config
+
+    reason = engines.install_refusal(engines.spec_for(engine_id), backend, Config(**overrides))
+    assert reason.key == catalog_key
+
+
+@pytest.mark.parametrize("engine_id, backend, overrides", [
+    ("qwen-1.7b", "cuda", {}),
+    ("omnivoice", "rocm", {"omnivoice_steps": 64}),
+    ("pocket", "cpu", {"language": "de"}),
+    ("f5", "cuda", {"rocm_conv": "fast"}),
+    ("xtts", "cpu", {"omnivoice_steps": 3}),
+])
+def test_install_refusal_lets_a_valid_install_through(engine_id, backend, overrides):
+    from src.config import Config
+
+    assert engines.install_refusal(engines.spec_for(engine_id), backend, Config(**overrides)) is None

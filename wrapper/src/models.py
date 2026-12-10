@@ -144,7 +144,7 @@ def download_all(config: Config, languages: Optional[list[str]] = None) -> None:
     ``languages`` narrows it to those codes. The native bootstrap passes only
     the ACTIVE language (lazy install, plan ``qwen3-und-lazy-install.md`` §3.3);
     a language switch is a restart that downloads the next one. The container
-    still fetches all of them (``python -m src.models`` without a flag).
+    does the same (``src.container download``); without a flag every language.
 
     Idempotent: HuggingFace caching means re-runs are fast. Each language is
     reported as an NDJSON ``log`` line (start/done) plus per-file ``progress``
@@ -174,8 +174,8 @@ def download_all(config: Config, languages: Optional[list[str]] = None) -> None:
 
 def main(argv: Optional[list[str]] = None) -> int:
     """Entry point (run inside the venv). Without a flag it downloads every
-    configured language (container); `--active-language` only the language
-    the server is about to load (native bootstrap, lazy install)."""
+    configured language; `--active-language` only the language the server is
+    about to load (native bootstrap and container, lazy install)."""
     import sys
     import traceback
 

@@ -36,8 +36,8 @@ start-omnivoice.bat    # Windows, OmniVoice (NVIDIA; AMD/ROCm experimental)
 ./start-omnivoice.sh   # Linux, OmniVoice
 ```
 
-The launcher picks (via `--tts-backend f5` / `xtts` / `moss`) which engine is installed and
-loaded. Only the **selected engine** (and, for F5, the selected language) is installed and downloaded. Switching engine or language is a restart; the bootstrap notices what is missing and installs or downloads just that (a few hundred MB to a few GB, with the usual progress events). Weights of engines you no longer use stay on disk until you delete them yourself (`wrapper/models/`). All launchers forward extra arguments, e.g. `start-xtts.bat --language en` or `start-omnivoice.bat --omnivoice-steps 8`.
+The launcher picks (via `--tts-backend f5` / `xtts` / `moss` / `pocket` / `qwen-0.6b` / `qwen-1.7b` /
+`omnivoice`) which engine is installed and loaded. Only the **selected engine** (and, for F5, the selected language) is installed and downloaded. Switching engine or language is a restart; the bootstrap notices what is missing and installs or downloads just that (a few hundred MB to a few GB, with the usual progress events). Weights of engines you no longer use stay on disk until you delete them yourself (`wrapper/models/`). All launchers forward extra arguments, e.g. `start-xtts.bat --language en` or `start-omnivoice.bat --omnivoice-steps 8`.
 
 Under the hood these call `wrapper/bootstrap/install_win.ps1` / `install_linux.sh` (which fetch `uv`)
 with `--start --tts-backend <…>`. A host process that already has a Python can run the bootstrap directly:
@@ -63,49 +63,76 @@ bundled-libsndfile **soundfile** backend, so the wrapper installs and runs with 
 binaries**. The TTS engines declare `torchcodec` as a dependency but never import it (they only call
 `torchaudio.load`), so the bootstrap re-pins torch after the deps install and drops the unused
 torchcodec. Bump the pins deliberately and re-verify the soundfile path if you change them. The
-container image applies the same pin and the same re-pin/uninstall, verified at build time.
+container images are installed by the same bootstrap, so the same pin and re-pin apply there.
 
 ## Docker
 
-The container is the same wrapper, minus the bootstrap: `uv`, the Python pin, GPU detection and the
-dependency install all happened at **build** time. What is left at runtime is downloading the model
-weights into the volume and serving. **Every image holds three of the seven engines: XTTS-v2, F5-TTS
-and MOSS-TTS-Nano.** Which of them runs is one environment variable, so switching between them (or
-F5's language) is a restart, never a reinstall. OmniVoice, Qwen3-TTS (0.6B and 1.7B) and Pocket TTS
-are **not** in the image: they run only with the native install ([Quick start](#quick-start)), and
-`F5W_TTS_BACKEND` set to one of them gives a container that cannot serve.
+The container is the same wrapper, installed at **build** time by the same bootstrap as a native
+machine (`bootstrap.py --install-only`). What is left at runtime is downloading the model weights
+into the volume and serving. **Every image carries exactly one engine on one hardware variant** —
+one venv, one torch, nothing else — so a switch of engine is a switch of image, not an environment
+variable.
 
 ### Images
 
-| Tag | Variant | Requires on the host |
-| --- | --- | --- |
-| `ghcr.io/rennagasaki/echokrautts:latest` · `:<version>` | CUDA (cu128) | NVIDIA driver + [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) |
-| `ghcr.io/rennagasaki/echokrautts:latest-rocm` · `:<version>-rocm` | AMD / ROCm 6.4 | amdgpu kernel driver; on Windows: WSL2 + Docker Desktop |
-| `ghcr.io/rennagasaki/echokrautts:latest-cpu` · `:<version>-cpu` | CPU | nothing — but synthesis is far slower than real time |
-| `:main` · `:main-cpu` · `:main-rocm` · `:sha-<commit>` | any | untagged builds from a branch, published on demand |
+All images live at `ghcr.io/rennagasaki/echokrautts`. The tag is `<version>-<engine>-<variant>`,
+moving with each release as `latest-<engine>-<variant>`:
+
+| Engine | NVIDIA (CUDA cu128) | AMD (ROCm 6.4, experimental) | CPU |
+| --- | --- | --- | --- |
+| OmniVoice | `latest-omnivoice-cuda` · alias **`latest`** | `latest-omnivoice-rocm` · alias **`latest-rocm`** | — |
+| Qwen3-TTS 1.7B | `latest-qwen-1.7b-cuda` | `latest-qwen-1.7b-rocm` | — |
+| Qwen3-TTS 0.6B | `latest-qwen-0.6b-cuda` | `latest-qwen-0.6b-rocm` | — |
+| XTTS-v2 | `latest-xtts-cuda` | `latest-xtts-rocm` | — |
+| F5-TTS | `latest-f5-cuda` | `latest-f5-rocm` | — |
+| Pocket TTS | — | — | `latest-pocket-cpu` · alias **`latest-cpu`** |
+| MOSS-TTS-Nano | — | — | `latest-moss-cpu` |
+
+Aliases also exist per version (`<version>`, `<version>-rocm`, `<version>-cpu`). Pre-releases only
+get the full `<version>-<engine>-<variant>` tag. The GPU engines have no CPU image (they are
+unusably slow there), the CPU engines no GPU image (a GPU torch would only add gigabytes).
+
+| Variant | Requires on the host |
+| --- | --- |
+| `-cuda` | NVIDIA driver + [nvidia-container-toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), `--gpus all` |
+| `-rocm` | amdgpu kernel driver, `/dev/kfd` + `/dev/dri`; on Windows: WSL2 + Docker Desktop. Untested on real AMD hardware. |
+| `-cpu` | nothing |
 
 There is no `nvidia/cuda` base image: the cu128 torch wheels bring their own CUDA runtime, exactly
 like the bare-metal install, and the driver is injected by the container toolkit. The same holds for
 ROCm — the rocm wheels carry the ROCm userspace, the host only provides the kernel driver.
 
-**GPU coverage.** The CUDA image needs no per-card tag: `torch 2.7.0+cu128` is compiled for
+**GPU coverage.** The CUDA images need no per-card tag: `torch 2.7.0+cu128` is compiled for
 `sm_50 … sm_120`, i.e. Maxwell (GTX 900) through Blackwell (RTX 50xx). The limiting factor is the
 host driver, not the card — CUDA 12.x wants ≥ 525 (Linux) / the R525 branch (Windows), and newer
-cards need a newer driver anyway. The ROCm image targets RDNA3/RDNA4 (RX 7900 XTX/XT, RX 9070/XT and
+cards need a newer driver anyway. The ROCm images target RDNA3/RDNA4 (RX 7900 XTX/XT, RX 9070/XT and
 the matching Pro/Instinct parts); older AMD cards and every AMD GPU under native Windows still land
 on CPU (see [AMD GPUs](#amd-gpus)).
+
+**Coming from the old all-in-one images.** Up to now one image held XTTS, F5 and MOSS and
+`F5W_TTS_BACKEND` chose between them. The moving tags now point at single-engine images:
+
+| You used | Now you get | To keep your engine |
+| --- | --- | --- |
+| `latest` (XTTS by default) | OmniVoice — GPU only, needs a transcript (`<name>.txt`) next to every voice that matches the clip exactly | `latest-xtts-cuda` (or `latest-f5-cuda`) |
+| `latest-cpu` (XTTS on the CPU) | Pocket TTS — no Japanese | `latest-moss-cpu` for all languages; XTTS and F5 have no CPU image any more |
+| `latest-rocm` (XTTS) | OmniVoice on ROCm | `latest-xtts-rocm` |
+| `F5W_TTS_BACKEND=…` in your compose file | the container stops and names the image to use | delete the variable, pick the engine via the tag (`ECHOKRAUTTS_ENGINE`, see below) |
 
 ### Getting it running
 
 ```bash
 curl -O https://raw.githubusercontent.com/RenNagasaki/Echokrautts/main/docker-compose.yml
-mkdir -p samples models          # bind-mount targets, see below
-docker compose up -d             # CPU host: -f docker-compose.cpu.yml
-docker compose logs -f           # first start downloads the weights (2-5 GB)
+mkdir -p samples models                      # bind-mount targets, see below
+docker compose up -d                         # OmniVoice on NVIDIA
+ECHOKRAUTTS_ENGINE=xtts docker compose up -d # another engine = another image
+docker compose logs -f                       # first start downloads the weights
 curl localhost:8765/health
 ```
 
-Pin a version with `ECHOKRAUTTS_TAG=0.0.0.6 docker compose up -d`.
+CPU host: `docker-compose.cpu.yml` (Pocket by default, `ECHOKRAUTTS_ENGINE=moss` for MOSS); AMD:
+`docker-compose.rocm.yml`. Pin a version with `ECHOKRAUTTS_TAG=0.0.4.0`; the compose files build the
+tag as `${ECHOKRAUTTS_TAG:-latest}-${ECHOKRAUTTS_ENGINE}-<variant>`.
 
 ### What you have to set
 
@@ -113,8 +140,8 @@ Pin a version with `ECHOKRAUTTS_TAG=0.0.0.6 docker compose up -d`.
 
 | Container path | What belongs there | If you skip it |
 | --- | --- | --- |
-| `/data/samples` | Your voice samples. Either `<name>.wav` (also `.flac`/`.mp3`) or a folder `<name>/` holding several clips of the same voice — one is picked at random per request. The request only uses the **stem**, so `X`, `X.wav` and `X.mp3` all resolve to the same voice. Empty on first start → the container fetches the [Echokraut voice pack](#voice-samples) into it. | The voice pack is re-downloaded on every `docker run` and lost with the container. |
-| `/data/models` | Model weights plus the HuggingFace and Coqui caches. Deliberately **not** baked into the image: F5 and XTTS ship non-commercially licensed weights (F5 finetunes CC-BY-NC-4.0, XTTS-v2 CPML), so the container fetches the active backend's weights on first start: F5 about 5 GB (all four language finetunes), XTTS about 2 GB, MOSS about 1 GB (model, codec and its ONNX export). | Works, but every `docker run` re-downloads up to several GB into the container's throwaway layer. |
+| `/data/samples` | Your voice samples. Either `<name>.wav` (also `.flac`/`.mp3`) or a folder `<name>/` holding several clips of the same voice — one is picked at random per request. The request only uses the **stem**, so `X`, `X.wav` and `X.mp3` all resolve to the same voice. OmniVoice and F5 also need `<name>.txt` with the transcript. Empty on first start → the container fetches the [Echokraut voice pack](#voice-samples) into it. | The voice pack is re-downloaded on every `docker run` and lost with the container. |
+| `/data/models` | Model weights plus the HuggingFace and Coqui caches. Deliberately **not** baked into the image: the weights are non-commercially licensed (F5 finetunes CC-BY-NC-4.0, XTTS-v2 CPML, …), so the container fetches its engine's weights on first start: F5 one language finetune (about 1.3 GB, `F5W_LANGUAGE`), XTTS about 2 GB, MOSS about 1 GB (model, codec and its ONNX export), OmniVoice about 3.3 GB, Qwen 0.6B about 2.3 GB, Qwen 1.7B about 4.5 GB, Pocket one small model per language. One folder can be shared by several engine images; each fetches only its own weights. | Works, but every `docker run` re-downloads up to several GB into the container's throwaway layer. |
 
 **Port.** The server listens on `8765` inside the container (`EXPOSE 8765`); publish it with
 `-p 8765:8765` or the compose `ports:` entry. Change the *inside* port with `F5W_PORT` only if you
@@ -125,25 +152,25 @@ no separate Docker configuration schema. The ones that actually matter in a cont
 
 | Variable | Image default | Meaning |
 | --- | --- | --- |
-| `F5W_TTS_BACKEND` | `xtts` | `xtts` = XTTS-v2, clones from the sample alone, multilingual per request. `f5` = F5-TTS, loads **one** language finetune per process and needs a transcript (or ASR) for the reference clip. `moss` = MOSS-TTS-Nano, multilingual and streaming like XTTS, no transcript needed, and small enough to run on the CPU — but it generates slower than real time, so the consumer has to buffer (see `F5W_MOSS_STREAM`). |
-| `F5W_LANGUAGE` | `de` | F5: which finetune is loaded at startup. XTTS: the fallback when a request omits `language`. |
+| `F5W_TTS_BACKEND` | the image's engine | Set by the image (`ECHOKRAUTTS_ENGINE`), leave it unset. A different value stops the container before any download, with the tag of an image that carries the engine you asked for. |
+| `F5W_LANGUAGE` | `de` | F5 and Pocket: which model is loaded (and downloaded) at startup. Others: the fallback when a request omits `language`. An engine without that language (Pocket + `ja`) stops the container before any download. |
 | `F5W_UI_LANGUAGE` | unset (= `F5W_LANGUAGE`) | Language of the NDJSON log/progress/error texts (`en`/`de`/`fr`/`ja`, anything else → English). |
 | `F5W_OMNIVOICE_STEPS` | `16` | OmniVoice only: diffusion steps per line (`--omnivoice-steps`, config `omnivoice_steps`). Any integer 4–64 is accepted, other values stop the start with an error; `8` is fastest, `16` the default, `32` the slowest. See [OmniVoice specifics](#omnivoice-specifics). |
-| `F5W_XTTS_FP16` | unset (`false`) | XTTS half precision, ~1.4× faster. CUDA only — silently ignored on CPU. |
+| `F5W_XTTS_FP16` | unset (`false`) | XTTS images: half precision, ~1.4× faster on the GPU. Other engines ignore it. |
 | `F5W_API_KEY` | unset | Requires `Authorization: Bearer <key>` on every endpoint. **Set it if the port is reachable from anywhere but the host** — the server binds `0.0.0.0`. |
 | `F5W_MAX_WORKERS` | `1` | Worker-pool ceiling. Each worker is a full model copy on the device, and one request is served by exactly one worker — more workers buy **concurrency, not speed**. Raise it only if several requests really arrive at once; free VRAM (`(free − reserve) ÷ per_job`) may still cap the count lower. `null` = derive it from VRAM, at most 4. |
 | `F5W_VOICEPACK_AUTO_DOWNLOAD` | `true` | Fetch the Echokraut voice pack when the samples volume is empty. Set `false` if you only ever use your own voices. |
 | `F5W_RESPONSE_CACHE_MINUTES` · `F5W_RESPONSE_CACHE_MAX_MB` | `5` · `128` | Identical `/tts` requests within the window get the same PCM again, also while the first run is still going (see [Response cache](#response-cache)). `0` minutes = off. |
 | `F5W_RATE_LIMIT_PER_HOUR` · `F5W_RATE_LIMIT_PER_IP_PER_HOUR` | `0` (off) | Sliding-window request limits on `/tts` → 429 + `Retry-After`. Worth setting whenever the port is reachable beyond the host; see [Rate limits](#rate-limits). |
 | `F5W_TRUST_FORWARDED_FOR` | `false` | Take the caller address from `X-Forwarded-For`. Only behind a proxy you control — a container behind one otherwise counts every caller as the proxy. |
-| `F5W_GPU_BACKEND` | `auto` (cuda image) · `cpu` · `rocm` | Forces the hardware backend instead of probing. Each image ships the right value; override only to deliberately fall back (`cpu`). Values: `auto`, `cuda`, `rocm`, `dml`, `xpu`, `cpu`. |
+| `F5W_GPU_BACKEND` | `auto` (cuda images) · `rocm` · `cpu` | Forces the hardware backend instead of probing. Each image ships the right value; `cpu` as a deliberate fallback works only for the f5 and xtts images, OmniVoice and Qwen refuse the CPU. |
 | `F5W_SAMPLES_DIR` / `F5W_MODELS_DIR` | `/data/samples` · `/data/models` | Only change these if you mount somewhere else — the defaults match the volumes above. |
 | `F5W_PORT` / `F5W_HOST` | `8765` · `0.0.0.0` | Bind address inside the container. |
 | `F5W_STREAM_CHUNK_SIZE` | `20` | XTTS token-streaming granularity; lower = earlier first audio, slightly more overhead. F5 ignores it. |
 | `F5W_MAX_CHARS_PER_CHUNK` | `250` | Sentence-chunking limit for long texts. |
 
 Two container-only variables exist next to those: `ECHOKRAUTTS_SKIP_DOWNLOAD=1` skips the weight
-download at start, and `UVICORN_LOG_LEVEL` (default `warning`) sets uvicorn's own verbosity — the
+download at start (the engine checks still run), and `UVICORN_LOG_LEVEL` (default `warning`) sets uvicorn's own verbosity — the
 wrapper's NDJSON log on stdout is unaffected by either.
 
 Type coercion follows the config schema: bools accept `true/false/1/0/yes/no/on/off`, `F5W_API_KEY=""`
@@ -152,33 +179,32 @@ means unset, `F5W_ALLOWED_SAMPLE_EXT` is comma-separated, `F5W_LANGUAGES` is JSO
 the server shuts itself down as soon as that PID is not alive.
 
 **Each image forces its own backend**, so detection cannot pick something the installed torch build
-cannot serve. That closes two traps that would otherwise be silent: `--gpus all` on the CPU image
+cannot serve. That closes two traps that would otherwise be silent: `--gpus all` on a CPU image
 (the injected `nvidia-smi` would make the wrapper choose a CUDA device it has no wheel for), and the
-ROCm image (a slim container has no `rocminfo`, so probing would answer "CPU" and the GPU would sit
-idle). If you override `F5W_GPU_BACKEND=auto` yourself, both traps come back.
+ROCm images (a slim container has no `rocminfo`, so probing would answer "CPU" and the GPU would sit
+idle). If you override `F5W_GPU_BACKEND=auto` yourself, both traps come back. A cuda image of a
+GPU-only engine (OmniVoice, Qwen) started without `--gpus` stops at once and says so.
 
-**`/health` is the source of truth**: it reports the backend, language and effective fp16 the
-process actually came up with, not what you *meant* to set.
+**`/health` is the source of truth**: it reports the engine, backend, language and effective fp16
+the process actually came up with, not what you *meant* to set.
 
 ```bash
-docker compose up -d                                       # xtts, per compose file
-F5W_TTS_BACKEND=f5 F5W_LANGUAGE=de docker compose up -d    # F5, German
+F5W_LANGUAGE=fr ECHOKRAUTTS_ENGINE=f5 docker compose up -d   # F5, French
 curl -s localhost:8765/health
 ```
 
 ### Without compose
 
 ```bash
-# --gpus all belongs to the CUDA image only; drop it entirely for :latest-cpu.
+# --gpus all belongs to the -cuda images only; drop it for the -cpu images.
 docker run -d --name echokrautts \
   --gpus all \
   -p 8765:8765 \
   -v "$PWD/samples:/data/samples" \
   -v "$PWD/models:/data/models" \
-  -e F5W_TTS_BACKEND=xtts \
   -e F5W_LANGUAGE=de \
   -e F5W_XTTS_FP16=true \
-  ghcr.io/rennagasaki/echokrautts:latest
+  ghcr.io/rennagasaki/echokrautts:latest-xtts-cuda
 ```
 
 Then synthesize (raw PCM, s16 mono 24 kHz — bytes ÷ 2 ÷ 24000 = seconds):
@@ -192,39 +218,46 @@ curl -X POST localhost:8765/tts -H 'Content-Type: application/json' \
 
 ```bash
 docker compose run --rm echokrautts download   # pre-fill the model volume, don't serve
-docker compose run --rm echokrautts bash       # shell in the image, no download
+docker compose run --rm echokrautts bash       # shell in the image, no checks, no download
 docker compose pull && docker compose up -d    # update — the volumes survive
 ```
 
-The entrypoint only downloads the **active** backend's weights (F5 pulls all four language
-finetunes, XTTS one multilingual model, MOSS the model, its codec and the ONNX graphs of its faster
-runtime; a failed ONNX download only costs speed, MOSS then runs on PyTorch). Switch backend later and the next start fetches what is
-missing; nothing is re-downloaded twice. `ECHOKRAUTTS_SKIP_DOWNLOAD=1` suppresses the step entirely,
-e.g. when the volume was filled by hand.
+Before anything is downloaded, the entrypoint refuses what the image cannot serve: another engine
+in `F5W_TTS_BACKEND`, a language the engine has no model for, an OmniVoice step count outside 4–64,
+or a GPU-only engine without a GPU. The message says what to change; the container exits with code 2.
+Then it downloads the engine's weights (MOSS also the ONNX graphs of its faster runtime; a failed
+ONNX download only costs speed, MOSS then runs on PyTorch). Nothing is re-downloaded twice.
+`ECHOKRAUTTS_SKIP_DOWNLOAD=1` suppresses the download, e.g. when the volume was filled by hand.
 
 A **custom model** works the same as on bare metal: drop it into `models/echokraut_custom/` on the
 host (an F5 checkpoint, or an XTTS directory with `config.json` + `model.pth`) and it overrides the
-configured model of the active engine — auto-detected, no variable to set.
+configured model of the image's engine — auto-detected, no variable to set.
 
 The `HEALTHCHECK` has a 45-minute start period because of that first download; a container reported
 as `starting` for a long time is normal on first run and `docker compose logs -f` shows the progress.
 
 ### Building the image yourself
 
-Two GitHub workflows, both publishing to GHCR:
+The matrix lives in `docker/images.json`; `docker/matrix.py` turns it into the build matrix and the
+tags. Two GitHub workflows, both publishing to GHCR:
 
-- **Docker build (manual)** — Actions → Run workflow. Pick a branch, `variant` (cuda/cpu/both) and a
-  `tag` (default `main`). Pushes `<tag>`, `<tag>-cpu` and `sha-<commit>`; never touches `latest`.
-- **Docker release** — runs when a GitHub release is published, pushing `<version>` and `latest`
-  (plus the `-cpu` pair). Pre-releases skip the `latest` tags.
+- **Docker build (manual)** — Actions → Run workflow. Pick a branch, an `engine` (or `all`), a
+  `variant` (cuda/rocm/cpu/all) and a `tag` (default `main`). Pushes `<tag>-<engine>-<variant>` and
+  `sha-<commit>-<engine>-<variant>`; never touches `latest`.
+- **Docker release** — runs when a GitHub release is published and builds all 12 images with their
+  version and `latest` tags. Pre-releases get only the version tags.
 
-Locally, the variant is three build args — CUDA is the default:
+Locally, one image is a handful of build args (values per image in `docker/images.json`):
 
 ```bash
-docker build -t echokrautts:dev .                                        # CUDA
-docker build -t echokrautts:dev-cpu  --build-arg GPU_BACKEND=cpu \
+docker build -t echokrautts:dev-xtts-cuda --build-arg ENGINE=xtts --build-arg VARIANT=cuda \
+  --build-arg GPU_BACKEND=cuda --build-arg RUNTIME_GPU_BACKEND=auto \
+  --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128 .
+docker build -t echokrautts:dev-pocket-cpu --build-arg ENGINE=pocket --build-arg VARIANT=cpu \
+  --build-arg GPU_BACKEND=cpu --build-arg RUNTIME_GPU_BACKEND=cpu \
   --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu .
-docker build -t echokrautts:dev-rocm --build-arg GPU_BACKEND=rocm \
+docker build -t echokrautts:dev-omnivoice-rocm --build-arg ENGINE=omnivoice --build-arg VARIANT=rocm \
+  --build-arg GPU_BACKEND=rocm --build-arg RUNTIME_GPU_BACKEND=rocm \
   --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/rocm6.4 \
   --build-arg TORCH_VERSION=2.8.0 --build-arg TORCHAUDIO_VERSION=2.8.0 .
 ```
@@ -589,9 +622,9 @@ UI uses to grey the selector out for `f5`).
 | `fr` | `F5TTS_Base` finetune | `RASPIAUDIO/F5-French-MixedSpeakers-reduced` (CC-BY-NC) |
 | `ja` | `F5TTS_Base` finetune | `Jmica/F5TTS` (CC-BY-NC) |
 
-The native bootstrap downloads **only the active language's** F5 checkpoint; switching the F5
-language is a restart with a different `--language` that downloads that one (the container image
-still fetches all four). `GET /health` reports the startup language. Language handling is
+The bootstrap and the container both download **only the active language's** F5 checkpoint;
+switching the F5 language is a restart with a different `--language` (`F5W_LANGUAGE` in the
+container) that downloads that one. `GET /health` reports the startup language. Language handling is
 backend-aware: on `f5`, a per-request `language` is **ignored** — the loaded/startup model is always
 used (F5 can only voice its one finetune); on `xtts`, any of its supported codes
 (`en es fr de it pt pl tr ru nl cs ar zh-cn ja hu ko hi`) is accepted per request and an unsupported

@@ -43,7 +43,7 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 | HuggingFace-Cache (`src/hfcache.py`: Cache-Ort, Symlink-Race, Xet-Warnung; wem gehört was unter `models/`) | `docs/claude/hfcache.md` |
 | Engine-Deinstallation (`src/install_state.py`, `src/uninstall.py`, `/engines`) | `docs/claude/engine-uninstall.md` |
 | Bootstrap: Installation, Lazy-Install, venv-Gruppen, Marker, Instanz-Lock, Download-Fortschritt | `wrapper/bootstrap/CLAUDE.md` |
-| Docker-Image + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
+| Docker-Images (eine Engine je Image, `images.json`/`matrix.py`, `src/container.py`) + GitHub-Actions, Voice-Pack-Download (`src/voicepack.py`) | `docker/CLAUDE.md` |
 | Windows-Test vom Mac (auch `--amd` für rocm_win, alle Engines), Pocket-Mirror | `tools/CLAUDE.md` |
 | Release-Testplan (Wrapper + Installer + Plugin, je Release) | Plugin-Repo `docs/pre-release-ingame-checklist.md` › „🎯 Release-Testplan“ |
 
@@ -79,7 +79,8 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 
 ## Docs & licenses (repo ROOT, not `wrapper/`)
 - `README.md` — user-facing docs (backends, **Docker**, HTTP API, languages, licensing). The Docker
-  section is the deployment reference: images/tags, both volumes and what breaks without them, the
+  section is the deployment reference: images/tags (one engine per image, 12 images from
+  `docker/images.json`, migration table for the old all-in-one tags), both volumes and what breaks without them, the
   `F5W_*` table with image defaults, the two container-only vars (`ECHOKRAUTTS_SKIP_DOWNLOAD`,
   `UVICORN_LOG_LEVEL`), a compose-free `docker run`, and the two build workflows. Two traps are
   spelled out there because they are non-obvious: **`--gpus` must not be passed to the `-cpu` image**

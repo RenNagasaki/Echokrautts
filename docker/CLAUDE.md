@@ -1,65 +1,73 @@
 # Docker-Image + GitHub-Actions
-Aus der Root-`CLAUDE.md` verschoben (2026-11-13). Liegt hier, weil `docker/entrypoint.sh` hier wohnt;
+Aus der Root-`CLAUDE.md` verschoben (2026-11-13). Liegt hier, weil `docker/entrypoint.sh`, `images.json` und `matrix.py` hier wohnen;
 gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-Root.
 
-## Docker image + GitHub Action (`Dockerfile`, `.github/workflows/docker-release.yml`)
-- **The image does NOT run the bootstrap.** Steps 1–4 (uv, Python pin, GPU detection, deps) happen at
-  *build* time; `docker/entrypoint.sh` only does what is left: download the ACTIVE backend's weights
-  into the volume (`python -m src.models` for f5 / `python -m src.xtts_backend` for xtts, both
-  idempotent) and `exec python -m uvicorn src.server:create_app --factory`. `serve` (default),
-  `download` (pre-fill volume, no server) and "anything else" (`bash`, run verbatim, no download) are
-  the three entrypoint modes; `ECHOKRAUTTS_SKIP_DOWNLOAD=1` suppresses the download.
-- **`python -m` / `python -c` with cwd `/app/wrapper` is load-bearing**: both prepend cwd to
-  `sys.path`, so `src` resolves to `/app/wrapper/src` — NOT the copy pip installed into the venv —
-  and `WRAPPER_ROOT` (= parent of the `src` package) points at `/app/wrapper`, where `config.json`
-  lives. Same relationship as the native install (venv + cwd = wrapper root).
-- **AMD (`-rocm` variant, added 2026-08-07).** Third image from the same Dockerfile:
-  `TORCH_INDEX_URL=…/rocm6.4` + `TORCH_VERSION=2.8.0` + `GPU_BACKEND=rocm`. **Why 2.8.0 and not the
-  2.7.0 pin:** the rocm6.4 index has no 2.7.x (rocm6.3 does, but 6.3 predates RDNA4/RX 9000), and
-  **2.8 is the LAST torchaudio whose `load` decodes natively** — from 2.9 it is an alias for
-  `load_with_torchcodec`, which needs system FFmpeg, exactly what the pin avoids. So the variant
-  moves the pin by the minimum that buys RDNA4 without giving up the FFmpeg-free property. Compose
-  file passes `/dev/kfd` + `/dev/dri` + `group_add: video,render` (AMD is not `--gpus`). Covers
-  Linux hosts AND Windows users through WSL2/Docker Desktop — which is the *only* way AMD accelerates
-  under Windows today. **Untested on real hardware** (no AMD GPU here; user plans a vast.ai box).
-  **Native Windows AMD is deliberately NOT done (step 2):** ROCm 7.2.1 supports it, but only with
-  Python 3.12 + torch 2.9.1 from individual wheel URLs (`repo.radeon.com/rocm/windows/rocm-rel-7.2.1/`,
-  plus four `rocm_sdk_*` wheels) — a second install path in the bootstrap, and 2.9's torchaudio drags
-  in FFmpeg. DirectML is a dead end: Microsoft has it in **maintenance mode** (security fixes only,
-  Windows ML is the successor) and `torch-directml` has not shipped since 2024-09.
-- **One Dockerfile, three variants, build args only.** `TORCH_INDEX_URL` selects cu128 / cpu / rocm; there is
-  deliberately **no `nvidia/cuda` base image** — the cu128 wheels bundle their CUDA runtime
-  (`nvidia-*-cu12`) exactly like the bare-metal install, the driver comes from
-  nvidia-container-toolkit. Builder stage (build-essential/git, `/opt/venv`) is thrown away; the
-  runtime stage copies only the venv + `src` + `config.json` and adds `libsndfile1` (soundfile
-  backend — no FFmpeg, matching the torch 2.7 pin) and `curl` (healthcheck).
-- The build **mirrors `bootstrap.step_deps` exactly**, order included: pinned torch → both engines in
-  ONE resolution (`/src/wrapper` + `coqui-tts` + transformers pin) → re-pin torch → uninstall
-  torchcodec → verify (torch version, torchcodec absent, `isin_mps_friendly` importable). The verify
-  step fails the BUILD, so a bad resolve can never ship as an image that only dies on first inference.
-- **Weights are never baked in** — non-commercial licenses (F5 CC-BY-NC-4.0, XTTS-v2 CPML) make
-  redistribution in a public image a licensing problem. They land in the `/data/models` volume on
-  first start. `HEALTHCHECK --start-period=45m` exists because of that first download.
-- **Volumes:** `/data/samples` + `/data/models` (`F5W_SAMPLES_DIR`/`F5W_MODELS_DIR` absolute → honored
-  by `config.py`). `TTS_HOME` also points at `/data/models` so the Coqui cache shares the volume;
-  the HF cache does anyway (`cache_dir=config.models_path` in `models.py`).
-- **Action triggers on `release: published` only** (plus `workflow_dispatch` with a version input) —
-  *not* on push: GitHub only ever sees mirrored pushes, and each would burn ~40 min of runner time.
-  Tags: `<version>` + `latest` (CUDA), `<version>-cpu` + `latest-cpu`; `latest*` is skipped for
-  pre-releases. GHCR auth is the job's `GITHUB_TOKEN` — **no extra secret**. The image name is
-  lower-cased in the `meta` step (`RenNagasaki` → `rennagasaki`; GHCR rejects upper-case paths). The
-  runner needs the `Free disk space` step for the ~8 GB CUDA image. The CPU job additionally smoke-
-  tests the pushed image (import torch + `TTS.utils.manage` + `create_app`, no weights).
-- `docker-compose.yml` (GPU, nvidia device reservation) and `docker-compose.cpu.yml` (standalone —
-  a device *reservation* cannot be cleanly removed by an override file) are the one-click deploys.
-- **`.github/workflows/docker-build.yml` — build on demand, no release needed.** Actions → "Docker
-  build (manual)", pick the branch (main by default), `variant` (cuda/cpu/both) and `tag` (default
-  `main`). Pushes `<tag>` / `<tag>-cpu` **and** `sha-<commit>` to GHCR; never touches `latest`, which
-  belongs to releases. Same cache scope as the release workflow (`<variant>`), so a manual build
-  right after a release rebuilds only what changed. The matrix is computed by a `prepare` job because
-  the `matrix` context is NOT available in a job-level `if` — variants cannot be filtered otherwise.
-- ⚠ **Not yet built/verified anywhere** — no Docker on the dev machine. First real proof is a
-  `workflow_dispatch` run on GitHub (use the test workflow first: it pushes nothing).
+## Docker images + GitHub Actions (`Dockerfile`, `docker/`, `.github/workflows/docker-*.yml`)
+- **One engine per image (2026-12-10, plan `docker-image-per-engine`).** User decision: as lean as
+  possible, one venv + one torch per image. Matrix (12 images) only in `docker/images.json`:
+  f5/xtts/qwen-0.6b/qwen-1.7b/omnivoice as `cuda` + `rocm` (no cpu: unusably slow), moss/pocket
+  only `cpu` (a GPU torch would be dead weight). Tags `<version>-<engine>-<variant>` +
+  `latest-<engine>-<variant>`; aliases `latest` = omnivoice-cuda, `latest-rocm` = omnivoice-rocm,
+  `latest-cpu` = pocket-cpu (+ `<version>[-rocm|-cpu]`). Pre-releases: only the full version tag.
+  `docker/matrix.py` (stdlib) turns the JSON into the workflow matrix and the tag lists
+  (`matrix`, `tags`, `manual-tags`); `tests/test_docker_images.py` holds the JSON against
+  `engines.ENGINES` (every engine has an image, GPU-only engines no cpu image, no `auto` as build
+  backend, aliases once) and pins concrete tag lists. **A new engine = an entry here**, or it never
+  ships as an image (test fails).
+- **`gpu_backend` vs `runtime_gpu_backend`.** The build FORCES `cuda|rocm|cpu` (no GPU in the
+  builder: `auto` would detect cpu and install CPU torch, Qwen/OmniVoice would be refused). The
+  runtime ENV is `auto` on cuda images (nvidia-smi is injected, degrades without `--gpus`), `rocm`
+  on rocm (no rocminfo in a slim image), `cpu` on cpu (closes the `--gpus`-on-a-cpu-image trap).
+- **The build runs the native bootstrap** (`bootstrap.py --install-only`, env `F5W_TTS_BACKEND`,
+  `F5W_GPU_BACKEND`, `F5W_TORCH_VERSION`/`F5W_TORCHAUDIO_VERSION`, `F5W_TORCH_INDEX_OVERRIDE`), so
+  install order, pins and verifiers exist ONCE. Before: a hand-kept pip mirror of `step_deps` in the
+  Dockerfile. uv comes from the pinned image `ghcr.io/astral-sh/uv:<UV_VERSION>` (`step_uv` takes it
+  from PATH); `UV_PYTHON_INSTALL_DIR=/opt/uv-python` because the venv links to the uv-managed
+  interpreter (uv prefers managed over the base image's python), copied unchanged to the runtime
+  stage. Builder keeps `build-essential` (sdists); uv cache is a BuildKit cache mount.
+- **Runtime stage**: copies only the engine venv (`python -m src.container venv` -> exported under
+  its `.venv*` name), `/opt/uv-python`, `src`, `bootstrap`, `config.json`, `images.json`;
+  `/opt/venv` links to the venv and is first on PATH (passthrough `python` = venv python). Last step
+  `bootstrap.py --verify-only` with the build torch versions (rocm: 2.8.0, else checked against the
+  2.7.0 default) and `test ! -e /app/wrapper/.state`: a shipped `.state` would make
+  `install_state.is_managed()` true and the uninstall endpoint act inside the image. Never `.uv`.
+- **Measured on a Docker host (2026-12-10):** pocket-cpu 1.77 GB; omnivoice-cuda, qwen-0.6b-cuda,
+  xtts-cuda 12.1 GB each (old all-in-one `latest` 13.3 GB: torch cu128 + nvidia libs dominate, the
+  per-engine gain is small); omnivoice-rocm 18.6 GB. Builder layers of one GPU image ~28 GB
+  (install + export copy). All built without a GPU; `--verify-only` passed in each.
+- **ROCm** images: torch 2.8.0 from `rocm6.4` (rocm6.4 has no 2.7.x; 6.3 predates RDNA4; 2.8 is the
+  last torchaudio whose `load` decodes without torchcodec/FFmpeg). Compose passes `/dev/kfd` +
+  `/dev/dri` + `group_add: video,render`. **Untested on AMD hardware** for every engine (user:
+  assumed to work). Native Windows AMD (rocm_win) is the bootstrap's job, not an image.
+- Weights are **never baked in** (non-commercial licenses); they land in `/data/models` on first
+  start, `HEALTHCHECK --start-period=45m` because of that. Volumes `/data/samples` + `/data/models`,
+  `TTS_HOME=/data/models`. One models volume can serve several engine images.
+- **Workflows**: `docker-release.yml` (`release: published` + `workflow_dispatch` version/latest)
+  builds all 12; `docker-build.yml` (manual: engine, variant, tag) pushes
+  `<tag>-<engine>-<variant>` + `sha-<commit>-<engine>-<variant>`, never latest. Both: `prepare` job
+  checks out and calls `python3 docker/matrix.py`; workflow inputs reach `run:` via `env:` (no
+  inline `${{ }}` in shell); GHCR auth `GITHUB_TOKEN`; owner lower-cased; `Free disk space` + `df -h`
+  after the build; cache `type=gha,scope=<engine>-<variant>,mode=min` (12 scopes with `mode=max`
+  would blow the 10 GB repo cache). Smoke test for every cpu image: passthrough import + create_app,
+  and a mismatching `F5W_TTS_BACKEND` must exit 2 naming `:latest-<other>-`.
+- Compose files pick the image as `${ECHOKRAUTTS_TAG:-latest}-${ECHOKRAUTTS_ENGINE:-<default>}-<variant>`
+  (cuda/rocm default omnivoice, cpu default pocket); `ECHOKRAUTTS_TAG` keeps its meaning (version).
+
+## Entrypoint + `src/container.py`
+- `docker/entrypoint.sh` modes: `serve` (default) = `check` -> `eval` of `env` exports -> download
+  (unless `ECHOKRAUTTS_SKIP_DOWNLOAD=1`) + voice pack -> `exec /opt/venv/bin/python -m uvicorn`;
+  `download` = same without the server; anything else = passthrough without check (debuggable).
+- **Order is load-bearing:** `check` BEFORE the exports, otherwise `env` sets `F5W_TTS_BACKEND` to the
+  image engine and a user's mismatch is never seen. `exports="$(...)"; eval "$exports"` instead of
+  `eval "$(...)"`, so `set -e` catches a failing `env` (else `USE_HUB_KERNELS=0` silently missing).
+- `src/container.py` runs with the SYSTEM python (`/usr/local/bin/python3`, stdlib only; imports
+  `engines`, `install_state`, `gpu_detect`, `config`, no torch). `check` exits 2 on: other engine in
+  `F5W_TTS_BACKEND` (message names the full tag, e.g. `ghcr.io/rennagasaki/echokrautts:latest-xtts-cuda`),
+  unknown id, no image published for the engine, and `engines.install_refusal` after runtime GPU
+  detection (OmniVoice/Qwen without `--gpus` gets a hint; Pocket + `ja`; OmniVoice steps). Reasons
+  rendered in English. `download` runs `EngineSpec.model_module` (per-language with
+  `--active-language`) + `optional_model_modules` (non-fatal) with the venv python and
+  `F5W_TTS_BACKEND` + `runtime_env` in the child env. `venv` prints the engine venv dir.
 
 ## Voice-Pack beim Container-Start (`wrapper/src/voicepack.py`)
 - `src/voicepack.py` — first-start voice download. `ensure_voicepack(config, opener=None)` is a no-op

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .config import omnivoice_steps_reason, rocm_conv_reason
+
 
 @dataclass(frozen=True)
 class EngineSpec:
@@ -55,6 +57,12 @@ class EngineSpec:
     standard CPU torch) instead of its own group. Pocket on ``rocm_win``: AMD's
     torch is built with OpenBLAS, no MKL - 31 against ~400 GFLOP/s CPU matmul,
     Pocket at rtf 14-31 (tester run 2026-12-06)."""
+    runtime_env: tuple[tuple[str, str], ...] = ()
+    """Environment the engine's processes need, as ``(name, value)`` pairs (a
+    tuple, so the frozen spec stays hashable). Set by the bootstrap for the
+    server and the model download, and by the container entrypoint. OmniVoice:
+    ``USE_HUB_KERNELS=0``, else transformers 5 loads the liger hub kernels,
+    which need triton (absent on Windows)."""
 
 
 CLASSIC_GROUP = "classic"
@@ -87,7 +95,8 @@ ENGINES: dict[str, EngineSpec] = {
                    cpu_venv_on=("rocm_win",)),
         EngineSpec("qwen-0.6b", "Qwen 0.6B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_CUDA_GPUS),
         EngineSpec("qwen-1.7b", "Qwen 1.7B", QWEN_GROUP, "src.qwen_backend", gpu_backends=_CUDA_GPUS),
-        EngineSpec("omnivoice", "OmniVoice", OMNIVOICE_GROUP, "src.omnivoice_backend", gpu_backends=_CUDA_GPUS),
+        EngineSpec("omnivoice", "OmniVoice", OMNIVOICE_GROUP, "src.omnivoice_backend", gpu_backends=_CUDA_GPUS,
+                   runtime_env=(("USE_HUB_KERNELS", "0"),)),
     )
 }
 
@@ -133,6 +142,23 @@ def unsupported_language_reason(spec: EngineSpec, config, language: str | None =
     from . import i18n
 
     return i18n.t("boot.unsupported_language", name=spec.name, code=repr(code), available=", ".join(available))
+
+
+def install_refusal(spec: EngineSpec, backend: str, config) -> str | None:
+    """Why ``spec`` must not be installed for ``config`` on detection ``backend``.
+
+    Checked before a single byte is downloaded: an engine that cannot run on
+    this device, a language it has no model for, an invalid OmniVoice step count
+    or ``rocm_conv`` mode would otherwise cost gigabytes and fail only later.
+    The native bootstrap (``step_deps``) and the container entrypoint
+    (``src/container.py``) both refuse through this one function.
+    """
+    reason = unsupported_device_reason(spec, backend) or unsupported_language_reason(spec, config)
+    if not reason and spec.group == OMNIVOICE_GROUP:
+        reason = omnivoice_steps_reason(config)
+    if not reason and backend == "rocm_win":
+        reason = rocm_conv_reason(config)
+    return reason
 
 
 def spec_for(backend: str) -> EngineSpec:

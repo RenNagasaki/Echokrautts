@@ -91,6 +91,13 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
   pass would write an empty string). Round-trip-tested in `tests/test_bootstrap_env.py` — including a
   blanket "every field survives" check, so a new config field can't fall out of the handover.
 - `bootstrap/install_win.ps1` / `install_linux.sh` — thin starters that fetch `uv` then run bootstrap.
+- **Docker-Schalter (2026-12-10):** `--install-only` = Schritte uv/python/detect/deps für die aktive
+  Engine, dann Exit 0 (kein Modell, kein Server); der Docker-Build nutzt ihn mit erzwungenem
+  `F5W_GPU_BACKEND` (cuda/rocm/cpu, nie auto: ohne GPU im Builder käme sonst CPU-torch).
+  `--verify-only` = Fundament + Verifier der aktiven Engine gegen das vorhandene Gruppen-venv, ohne
+  Lock, Papierkorb, Erkennungs-Cache und ohne `.state` anzulegen (letzter Build-Schritt im Image;
+  braucht dort `F5W_TORCH_VERSION`, sonst prüft rocm gegen 2.7.0). Beide werden in `main()` vor
+  `load_config` aus argv entfernt und sind KEINE Config-Felder (`_server_env` reicht jedes Feld weiter).
 
 ## Multi-backend (lazy install: only the active engine, 2026-11-12)
 - **Lazy install** (Plan `docs/plans/qwen3-und-lazy-install.md`, Nutzerbeschwerde „Ordner zu groß“:
@@ -99,7 +106,7 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
   - **venv-Gruppen** (`EngineSpec.group`): `classic` = f5/xtts/moss/pocket im historischen `.venv` (alte
     Installationen bleiben gültig); andere Gruppen → `.venv-<gruppe>` (Qwen braucht transformers==5.15.1 exakt, OmniVoice
     transformers==5.25.1 → zwei getrennte Gruppen; Pins als Daten in `qwen_install`/`omnivoice_install`,
-    beide auf dem globalen torch-Pin 2.7.0). Für `omnivoice` setzt `_server_env` `USE_HUB_KERNELS=0`
+    beide auf dem globalen torch-Pin 2.7.0). Für `omnivoice` setzt `_server_env` `USE_HUB_KERNELS=0` (aus `EngineSpec.runtime_env`)
     (sonst lädt transformers 5 die liger-Hub-Kernels, die triton brauchen → Laden scheitert unter
     Windows); `omnivoice_steps` steht in keinem Marker, ein Wechsel ist nur ein Neustart.
     Der Server läuft im venv der aktiven Engine (`step_serve`).
@@ -114,8 +121,8 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
     torchcodec raus → Extras), danach ALLE Engines der Gruppe verifizieren. Eine (neu)installierte
     Engine verliert ihren Modell-Marker (Download läuft idempotent erneut).
   - Je Engine `ENGINE_INSTALLERS`/`ENGINE_VERIFIERS` im Bootstrap (Test: Schlüssel == KNOWN_BACKENDS).
-    `f5-tts` steht NICHT mehr in `pyproject.toml` (sonst zöge jede Installation F5) — das
-    Dockerfile nennt es deshalb ausdrücklich. MOSS braucht transformers, deklariert es aber nicht
+    `f5-tts` steht NICHT mehr in `pyproject.toml` (sonst zöge jede Installation F5); auch das
+    Docker-Image installiert es nur über `_install_f5` (Build über `--install-only`). MOSS braucht transformers, deklariert es aber nicht
     (`--no-deps`) → der transformers-Pin wird im Basisschritt installiert, nicht nur als Constraint.
   - Aufräumen: bis 2026-12-07 nur von Hand (Entscheidung 2026-11-12). Seitdem entfernt
     `POST /engines/{id}/uninstall` eine nicht aktive Engine im laufenden Wrapper; Regeln (Marker zuerst,
@@ -123,9 +130,10 @@ die Erkennung in `src/gpu_detect.py` (siehe `wrapper/src/CLAUDE.md`).
   - Marker-Namen, venv-Ordner je Gruppe, Pfad von `detection.json` und Papierkorb kommen aus
     `src/install_state.py` (auch die Deinstallation liest sie dort); der Bootstrap behält nur dünne
     Wrapper (`_marker`, `_env_dir` …), weil die Tests `STATE_DIR`/`WRAPPER_ROOT` per Monkeypatch setzen.
-  - **Ablehnen vor dem ersten Byte:** `step_deps` prüft zuerst `engines.unsupported_device_reason`
-    (Qwen/OmniVoice ohne passende GPU), `config.omnivoice_steps_reason` (Schrittzahl außerhalb 4..64)
-    und `engines.unsupported_language_reason` (Engines mit
+  - **Ablehnen vor dem ersten Byte:** `step_deps` ruft zuerst `engines.install_refusal` (dieselbe
+    Kette nutzt der Docker-Entrypoint über `src/container.py check`): `unsupported_device_reason`
+    (Qwen/OmniVoice ohne passende GPU), `omnivoice_steps_reason` (Schrittzahl außerhalb 4..64),
+    `rocm_conv_reason` (nur rocm_win) und `unsupported_language_reason` (Engines mit
     `EngineSpec.language_tables`, z. B. Pocket ohne `ja` → `boot.unsupported_language`). Vorher hat
     Pocket+ja die 6,3-GB-`.venv` installiert und erst in `step_model` abgebrochen (E2E B10, 2026-11-26).
   - **`FatalError` mit `i18n.t(...)`** geht über `exc.message` raus, nie `str(exc)`: nur das

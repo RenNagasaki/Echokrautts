@@ -1,5 +1,5 @@
-# Keep the build context small: only wrapper/src, wrapper/pyproject.toml,
-# wrapper/config.json and docker/ are actually COPYed.
+# Keep the build context small: only wrapper/src, wrapper/bootstrap,
+# wrapper/pyproject.toml, wrapper/config.json and docker/ are actually COPYed.
 .git
 .gitlab-ci.yml
 .github
