@@ -16,6 +16,12 @@ from torch_fakes import fresh_modules  # noqa: F401
 from src.config import Config
 
 
+@pytest.fixture(autouse=True)
+def _restore_hf_cache_env(monkeypatch):
+    for name in ("HF_HOME", "HF_HUB_CACHE", "HF_MODULES_CACHE"):
+        monkeypatch.setenv(name, "unset")
+
+
 def test_module_imports_without_heavy_deps():
     assert xtts_backend.XTTS_MODEL.endswith("xtts_v2")
     assert xtts_backend.DEFAULT_SAMPLE_RATE == 24000
@@ -220,11 +226,7 @@ def test_resolve_model_dir_downloads_and_accepts_license(tmp_path, monkeypatch):
             captured["model_id"] = model_id
             return ("/models/xtts", "/models/xtts/config.json", {})
 
-    fake_manage = types.ModuleType("TTS.utils.manage")
-    fake_manage.ModelManager = FakeManager
-    monkeypatch.setitem(sys.modules, "TTS", types.ModuleType("TTS"))
-    monkeypatch.setitem(sys.modules, "TTS.utils", types.ModuleType("TTS.utils"))
-    monkeypatch.setitem(sys.modules, "TTS.utils.manage", fake_manage)
+    _install_fake_manager(monkeypatch, FakeManager)
     monkeypatch.delenv("COQUI_TOS_AGREED", raising=False)
 
     path = xtts_backend._resolve_model_dir(cfg)
@@ -257,13 +259,64 @@ def test_resolve_model_dir_accepts_checkpoint_file_path(tmp_path, monkeypatch):
                 {},
             )
 
+    _install_fake_manager(monkeypatch, FakeManager)
+
+    assert xtts_backend._resolve_model_dir(cfg) == str(snapshot)
+
+
+def _install_fake_manager(monkeypatch, manager_cls):
     fake_manage = types.ModuleType("TTS.utils.manage")
-    fake_manage.ModelManager = FakeManager
+    fake_manage.ModelManager = manager_cls
     monkeypatch.setitem(sys.modules, "TTS", types.ModuleType("TTS"))
     monkeypatch.setitem(sys.modules, "TTS.utils", types.ModuleType("TTS.utils"))
     monkeypatch.setitem(sys.modules, "TTS.utils.manage", fake_manage)
 
-    assert xtts_backend._resolve_model_dir(cfg) == str(snapshot)
+
+def test_download_lands_in_models_dir_despite_machine_wide_hf_cache(tmp_path, monkeypatch):
+    # coqui fetches tts-hub/XTTS-v2 by snapshot_download without cache_dir, so
+    # the hub cache env decides where 1.8 GB land: in Docker outside the volume.
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "home-cache"))
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
+    cfg = Config(models_dir=str(tmp_path / "models"))
+    seen = {}
+
+    class FakeManager:
+        def __init__(self, output_prefix=None):
+            pass
+
+        def download_model(self, model_id):
+            seen["HF_HUB_CACHE"] = os.environ["HF_HUB_CACHE"]
+            seen["HF_HOME"] = os.environ["HF_HOME"]
+            return ("/models/xtts", "/models/xtts/config.json", {})
+
+    _install_fake_manager(monkeypatch, FakeManager)
+
+    xtts_backend._resolve_model_dir(cfg)
+
+    assert seen == {"HF_HUB_CACHE": str(cfg.models_path), "HF_HOME": str(cfg.models_path)}
+
+
+def test_worker_points_hf_cache_at_models_before_importing_coqui(tmp_path, monkeypatch):
+    # huggingface_hub fixes its cache path when it is first imported, and the
+    # worker imports coqui (which imports huggingface_hub) before resolving.
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "home-cache"))
+    cfg = Config(models_dir=str(tmp_path / "models"))
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_import_coqui():
+        seen.append(os.environ["HF_HUB_CACHE"])
+        raise Stop
+
+    monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
+    monkeypatch.setattr(xtts_backend.torch_compat, "import_coqui", fake_import_coqui)
+
+    with pytest.raises(Stop):
+        xtts_backend.XTTSWorker(cfg, "cpu")
+
+    assert seen == [str(cfg.models_path)]
 
 
 # ---------------------------------------------------------------------------

@@ -47,11 +47,10 @@ gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-R
   `main-omnivoice-cuda` (16 steps) `/health` ok, `/tts` 1.7 s for a 4.4 s line; the first call on a
   voice without `<voice>.txt` took 50 s (Whisper download + transcription). OmniVoice weights and
   Whisper land in `/data/models` as intended.
-- **Open bug, XTTS only:** its weights land in `/root/.cache/huggingface`, OUTSIDE the volume, so
-  every container start downloads 1.8 GB again (also in the 0.0.3.x images). `_resolve_model_dir`
-  never calls `hfcache.use_models_dir`, and coqui 0.28 fetches `tts-hub/XTTS-v2` into the default
-  hub cache; `models/tts/<id>` stays empty. Natively the same weights land in the user's home cache.
-  A failed download (no network) also wipes that `models/tts/<id>` folder.
+- **XTTS weights outside the volume (fixed 2026-12-10, images up to 0.0.3.x affected):** coqui 0.28
+  fetches `tts-hub/XTTS-v2` into the default hub cache, and `xtts_backend` never called
+  `hfcache.use_models_dir`, so 1.8 GB went to `/root/.cache/huggingface` on every start. Now they land in
+  `/data/models/models--tts-hub--XTTS-v2`; existing volumes download XTTS once more (release notes).
 - **ROCm** images: torch 2.8.0 from `rocm6.4` (rocm6.4 has no 2.7.x; 6.3 predates RDNA4; 2.8 is the
   last torchaudio whose `load` decodes without torchcodec/FFmpeg). Compose passes `/dev/kfd` +
   `/dev/dri` + `group_add: video,render`. **Untested on AMD hardware** for every engine (user:

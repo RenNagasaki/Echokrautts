@@ -27,6 +27,12 @@ Aus `wrapper/src/CLAUDE.md` verschoben (2026-12-05, Budget).
   **Live belegt** an einem echten 44-MB-Download aus einem Xet-Repo: ohne Schalter 1 Warnung, mit
   Schalter 0, Datei kommt beide Male an.
   Benutzt von `models.py` (F5) und `moss_backend.py`.
+- **XTTS ruft `use_models_dir` seit 2026-12-10** (`_resolve_model_dir` UND `XTTSWorker.__init__`, dort vor
+  `import_coqui`, weil huggingface_hub den Cache-Pfad beim Import festlegt). Vorher fehlte der Aufruf:
+  coqui 0.28 lädt `tts-hub/XTTS-v2` per `snapshot_download` ohne `cache_dir`, die 1,8 GB landeten im
+  Home-Cache des Nutzers (Docker: `/root/.cache/huggingface`, außerhalb des Volumes, Download bei jedem
+  Start) und `/engines` konnte sie nicht freigeben. Bestehende Installationen laden XTTS nach dem Update
+  einmal neu nach `models/`; die alte Kopie im Home-Cache bleibt liegen (Release-Notiz).
 
 ## Wem gehört was unter `models/` (2026-12-07, Engine-Deinstallation)
 - `model_paths(config, engine_id)` in jedem Modell-Modul nennt die Pfade einer Engine, ob sie

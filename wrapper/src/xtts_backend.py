@@ -200,6 +200,8 @@ def _resolve_model_dir(config: Config) -> str:
     if custom is not None:
         return custom
 
+    # coqui fetches the weights without cache_dir: only this keeps them in models/.
+    hfcache.use_models_dir(config)
     # Accept the CPML non-interactively so the download never blocks on a prompt.
     os.environ.setdefault("COQUI_TOS_AGREED", "1")
     # Coqui downloads with a parallel snapshot_download — without this, a
@@ -242,6 +244,7 @@ class XTTSWorker:
     supports_inline_reference = True
 
     def __init__(self, config: Config, device: str):
+        hfcache.use_models_dir(config)  # before coqui imports huggingface_hub
         import torch  # noqa: F401  lazy: heavy import (ensures torch is present)
 
         torch_compat.import_coqui()
