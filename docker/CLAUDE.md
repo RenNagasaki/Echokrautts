@@ -50,7 +50,12 @@ gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-R
 - **XTTS weights outside the volume (fixed 2026-12-10, images up to 0.0.3.x affected):** coqui 0.28
   fetches `tts-hub/XTTS-v2` into the default hub cache, and `xtts_backend` never called
   `hfcache.use_models_dir`, so 1.8 GB went to `/root/.cache/huggingface` on every start. Now they land in
-  `/data/models/models--tts-hub--XTTS-v2`; existing volumes download XTTS once more (release notes).
+  `/data/models/models--tts-hub--XTTS-v2`; existing volumes download XTTS once more (`docs/RELEASE_NOTES.md`).
+  **Live-checked 2026-12-10** (xtts-cuda from bb4f09b, Docker host without GPU, empty volume): first
+  start 1.8 GB into the volume, ready after 66 s; restart AND a freshly created container on the same
+  volume: no download (weights check 0.5 s, blobs untouched), ready after 16 s. `/engines`
+  `model_bytes` 1,876,060,822; `uninstall.uninstall` (managed state, other engine active) freed exactly
+  that, `left` empty. Only hf_xet logs (~260 KB, self-pruning) still go to `/root/.cache/huggingface/xet/logs`.
 - **ROCm** images: torch 2.8.0 from `rocm6.4` (rocm6.4 has no 2.7.x; 6.3 predates RDNA4; 2.8 is the
   last torchaudio whose `load` decodes without torchcodec/FFmpeg). Compose passes `/dev/kfd` +
   `/dev/dri` + `group_add: video,render`. **Untested on AMD hardware** for every engine (user:

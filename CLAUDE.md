@@ -50,6 +50,8 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 ## Release-Asset bauen (`build-release-zip.py`, Repo-Root)
 - `python build-release-zip.py` schreibt **`wrapper/EchokrauTTS.zip`** (gitignored); Release danach
   von Hand auf GitHub anlegen und die Datei hochladen. `--list` zeigt nur, was hineinkäme.
+  Release-Text: `docs/RELEASE_NOTES.md` › `Unreleased` (seit 2026-12-10; nutzerrelevante Änderungen
+  dort eintragen, beim Release unter den Tag verschieben und in den GitHub-Release-Text übernehmen).
   `--amd-test-kit` schreibt stattdessen das Doppelklick-Testpaket für AMD-Tester
   (`wrapper/EchokrauTTS-AMD-Test.zip`, nie ein Release-Asset; siehe `tools/CLAUDE.md` › AMD-Test).
 - **`build-release-zip.bat` im Repo-Root ist der Doppelklick-Weg** (Argumente werden durchgereicht, also
