@@ -1,0 +1,31 @@
+# ============================================================================
+#  Echokrautts — one-click deploy (CPU only).
+#
+#    docker compose -f docker-compose.cpu.yml up -d
+#
+#  Standalone file, not an override: the GPU compose file reserves an NVIDIA
+#  device, and a reservation cannot be cleanly removed by layering.
+#
+#  CPU images exist for the two CPU engines only: pocket (default, de/fr/it/
+#  es/pt, en with 6 layers) and moss (all languages, lowest quality). The GPU
+#  engines (omnivoice, qwen, xtts, f5) have no CPU image.
+#    ECHOKRAUTTS_ENGINE=moss docker compose -f docker-compose.cpu.yml up -d
+#  Pin a version: ECHOKRAUTTS_TAG=0.0.4.0
+# ============================================================================
+services:
+  echokrautts:
+    image: ghcr.io/rennagasaki/echokrautts:${ECHOKRAUTTS_TAG:-latest}-${ECHOKRAUTTS_ENGINE:-pocket}-cpu
+    container_name: echokrautts
+    restart: unless-stopped
+    ports:
+      - "${ECHOKRAUTTS_PORT:-8765}:8765"
+    environment:
+      # The engine comes from the image; F5W_TTS_BACKEND is not set here.
+      F5W_LANGUAGE: "${F5W_LANGUAGE:-de}"
+      # One worker is the default anyway; spelled out here because on CPU a pool
+      # is pure memory cost — inference is slow enough that requests queue.
+      F5W_MAX_WORKERS: "1"
+      # F5W_API_KEY: "change-me"
+    volumes:
+      - ./samples:/data/samples
+      - ./models:/data/models

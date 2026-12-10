@@ -1,0 +1,57 @@
+# ============================================================================
+#  Echokrautts — one-click deploy (GPU / CUDA).
+#
+#    docker compose up -d          # pull + start
+#    docker compose logs -f        # watch the first-start model download
+#    curl localhost:8765/health
+#
+#  Requires an NVIDIA driver on the host plus nvidia-container-toolkit.
+#  No GPU? Use docker-compose.cpu.yml instead.
+#
+#  Every image carries ONE engine. Pick it with ECHOKRAUTTS_ENGINE (default
+#  omnivoice); NVIDIA images exist for omnivoice, qwen-1.7b, qwen-0.6b, xtts
+#  and f5. Switching engine = another image, then `docker compose up -d`:
+#    ECHOKRAUTTS_ENGINE=xtts docker compose up -d
+#
+#  Pin a version instead of tracking latest:
+#    ECHOKRAUTTS_TAG=0.0.4.0 docker compose up -d
+# ============================================================================
+services:
+  echokrautts:
+    image: ghcr.io/rennagasaki/echokrautts:${ECHOKRAUTTS_TAG:-latest}-${ECHOKRAUTTS_ENGINE:-omnivoice}-cuda
+    container_name: echokrautts
+    restart: unless-stopped
+    ports:
+      - "${ECHOKRAUTTS_PORT:-8765}:8765"
+    environment:
+      # The engine comes from the image (ECHOKRAUTTS_ENGINE above). Do not set
+      # F5W_TTS_BACKEND here: a different value stops the container and names
+      # the image to use. OmniVoice and F5 need a transcript per voice
+      # (<name>.txt next to the wav); XTTS and Qwen clone from audio alone.
+      F5W_LANGUAGE: "${F5W_LANGUAGE:-de}"
+      # Half precision for the xtts image, ~1.4x faster; other engines ignore it.
+      F5W_XTTS_FP16: "${F5W_XTTS_FP16:-true}"
+      # One worker by default: a worker is a full model copy in VRAM and one
+      # request uses exactly one, so more workers add concurrency, not speed.
+      # Raise this only if several requests really arrive at once.
+      F5W_MAX_WORKERS: "${F5W_MAX_WORKERS:-1}"
+      # Uncomment to require `Authorization: Bearer <key>` on every request.
+      # The container listens on 0.0.0.0 — set this if the port is reachable
+      # from outside the host.
+      # F5W_API_KEY: "change-me"
+    volumes:
+      # Voice samples: drop <name>.wav here, or a folder <name>/ with several
+      # clips of the same voice (one is picked at random per request).
+      - ./samples:/data/samples
+      # Model weights (several GB). Kept out of the image on purpose — they are
+      # non-commercial licensed (F5 finetunes CC-BY-NC-4.0, XTTS-v2 CPML, ...)
+      # and are downloaded here on first start. One folder can serve several
+      # engine images; each fetches only its own weights.
+      - ./models:/data/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

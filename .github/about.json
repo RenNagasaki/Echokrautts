@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "repository": "RenNagasaki/Echokrautts",
+  "description": "Self-hosted voice-cloning TTS server for the Echokraut FFXIV plugin. One wrapper, seven engines: OmniVoice, Qwen3-TTS 1.7B and 0.6B, XTTS-v2, F5-TTS, Pocket TTS and MOSS-TTS-Nano (CPU).",
+  "topics": [
+    "tts",
+    "text-to-speech",
+    "voice-cloning",
+    "omnivoice",
+    "qwen3-tts",
+    "xtts",
+    "f5-tts",
+    "pocket-tts",
+    "moss-tts",
+    "python",
+    "ffxiv",
+    "final-fantasy-xiv",
+    "echokraut"
+  ]
+}
