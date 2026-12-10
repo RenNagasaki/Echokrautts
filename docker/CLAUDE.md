@@ -35,6 +35,23 @@ gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-R
   xtts-cuda 12.1 GB each (old all-in-one `latest` 13.3 GB: torch cu128 + nvidia libs dominate, the
   per-engine gain is small); omnivoice-rocm 18.6 GB. Builder layers of one GPU image ~28 GB
   (install + export copy). All built without a GPU; `--verify-only` passed in each.
+- **First GitHub run (2026-12-10, manual `docker-build.yml`, all/all, tag `main`, snapshot of
+  3b3b2cb):** all 12 green, cpu smoke tests included, `fail-fast` never hit. The stock runner had
+  145 GB with 110-113 GB free after `Free disk space`; after the build: cpu 38-41 GB used, cuda
+  65-69 GB, rocm 93-95 GB (50-52 GB left), so rocm has room. Job times: moss-cpu 4m27, pocket-cpu
+  4m52, omnivoice-cuda 11m51, xtts-cuda 14m51, qwen-0.6b/1.7b-cuda 17m42/18m19, f5-cuda 21m15,
+  omnivoice-rocm 16m31, qwen-1.7b/0.6b-rocm 19m06/20m36, xtts-rocm 19m40, f5-rocm 29m44 (cold
+  GHA cache; the 12 jobs ran in parallel, whole run ~30 min).
+- **GPU check of that run (2026-12-10, RTX 3060 12 GB, Kubernetes with the nvidia runtime, German
+  sample voices):** `main-xtts-cuda` (fp16) `/health` ok, `/tts` 5.7 s audio, first audio 1.9 s;
+  `main-omnivoice-cuda` (16 steps) `/health` ok, `/tts` 1.7 s for a 4.4 s line; the first call on a
+  voice without `<voice>.txt` took 50 s (Whisper download + transcription). OmniVoice weights and
+  Whisper land in `/data/models` as intended.
+- **Open bug, XTTS only:** its weights land in `/root/.cache/huggingface`, OUTSIDE the volume, so
+  every container start downloads 1.8 GB again (also in the 0.0.3.x images). `_resolve_model_dir`
+  never calls `hfcache.use_models_dir`, and coqui 0.28 fetches `tts-hub/XTTS-v2` into the default
+  hub cache; `models/tts/<id>` stays empty. Natively the same weights land in the user's home cache.
+  A failed download (no network) also wipes that `models/tts/<id>` folder.
 - **ROCm** images: torch 2.8.0 from `rocm6.4` (rocm6.4 has no 2.7.x; 6.3 predates RDNA4; 2.8 is the
   last torchaudio whose `load` decodes without torchcodec/FFmpeg). Compose passes `/dev/kfd` +
   `/dev/dri` + `group_add: video,render`. **Untested on AMD hardware** for every engine (user:
