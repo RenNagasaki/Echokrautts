@@ -63,6 +63,8 @@ gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-R
 - Weights are **never baked in** (non-commercial licenses); they land in `/data/models` on first
   start, `HEALTHCHECK --start-period=45m` because of that. Volumes `/data/samples` + `/data/models` +
   `/data/cache` (response cache, `F5W_RESPONSE_CACHE_DIR=/data/cache/tts`, since 2026-12-11),
+  live-checked 2026-12-11 (pocket-cpu built from a3ac715, `-1`, named volumes): miss, container
+  recreated, same request hit with identical bytes and no generation; startup line says never deleted,
   `TTS_HOME=/data/models`. One models volume can serve several engine images.
 - **Workflows**: `docker-release.yml` (`release: published` + `workflow_dispatch` version/latest)
   builds all 12; `docker-build.yml` (manual: engine, variant, tag) pushes

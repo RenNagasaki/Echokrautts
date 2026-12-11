@@ -152,16 +152,20 @@ def models_dir_problem(models_path: Path, wrapper_root: Path) -> str | None:
     A models folder set to a drive root, the home folder or the wrapper itself
     would turn "the engine's own folders" into folders of everything else.
     """
-    models = norm(models_path)
+    return _deletion_root_problem("models folder", models_path, wrapper_root)
+
+
+def _deletion_root_problem(label: str, path: Path, wrapper_root: Path) -> str | None:
+    folder = norm(path)
     root = norm(wrapper_root)
-    if os.path.dirname(models) == models:
-        return f"models folder {models_path} is a filesystem root"
-    if models == norm(Path.home()):
-        return f"models folder {models_path} is the home folder"
-    if models == root:
-        return f"models folder {models_path} is the wrapper folder"
-    if inside(root, models):
-        return f"models folder {models_path} contains the wrapper folder"
+    if os.path.dirname(folder) == folder:
+        return f"{label} {path} is a filesystem root"
+    if folder == norm(Path.home()):
+        return f"{label} {path} is the home folder"
+    if folder == root:
+        return f"{label} {path} is the wrapper folder"
+    if inside(root, folder):
+        return f"{label} {path} contains the wrapper folder"
     return None
 
 
@@ -172,16 +176,10 @@ def cache_dir_problem(cache_path: Path, models_path: Path, samples_path: Path, w
     The cache root is a user setting that may point anywhere, so it gets the
     models folder's checks plus: it must not hold the models or samples folder.
     """
+    problem = _deletion_root_problem("response cache folder", cache_path, wrapper_root)
+    if problem is not None:
+        return problem
     cache = norm(cache_path)
-    root = norm(wrapper_root)
-    if os.path.dirname(cache) == cache:
-        return f"response cache folder {cache_path} is a filesystem root"
-    if cache == norm(Path.home()):
-        return f"response cache folder {cache_path} is the home folder"
-    if cache == root:
-        return f"response cache folder {cache_path} is the wrapper folder"
-    if inside(root, cache):
-        return f"response cache folder {cache_path} contains the wrapper folder"
     for name, path in (("models", models_path), ("samples", samples_path)):
         other = norm(path)
         if cache == other:
