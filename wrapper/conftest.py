@@ -93,11 +93,32 @@ def samples_dir(tmp_path: Path) -> Path:
     return d
 
 
+@pytest.fixture(autouse=True)
+def _response_cache_in_tmp(monkeypatch, tmp_path: Path) -> None:
+    """No test writes into the repo's ``wrapper/cache``: a relative
+    ``response_cache_dir`` (the default too) resolves below ``tmp_path``."""
+    sandbox = tmp_path / "response-cache-root"
+
+    def path(self) -> Path:
+        p = Path(self.response_cache_dir)
+        return p if p.is_absolute() else sandbox / p
+
+    monkeypatch.setattr(Config, "response_cache_path", property(path))
+
+
 @pytest.fixture
-def config(tmp_path: Path, samples_dir: Path) -> Config:
+def response_cache_root(tmp_path_factory) -> Path:
+    # Beside tmp_path, not in it: several tests assert that nothing at all is
+    # written under tmp_path, and the cache folder is created at startup.
+    return tmp_path_factory.mktemp("response-cache") / "tts"
+
+
+@pytest.fixture
+def config(tmp_path: Path, samples_dir: Path, response_cache_root: Path) -> Config:
     return Config(
         samples_dir=str(samples_dir),
         models_dir=str(tmp_path / "models"),
+        response_cache_dir=str(response_cache_root),
         max_workers=1,
         max_queue=8,
     )

@@ -29,8 +29,8 @@ from pydantic import BaseModel, Field
 
 from pathlib import Path
 
-from . import engines, i18n, ndjson, uninstall, wav
-from .config import Config, load_config
+from . import engines, i18n, ndjson, response_cache, uninstall, wav
+from .config import Config, load_config, response_cache_reason
 from .engine import Engine, EngineFailed, MissingRefText, QueueFull, Reference, TtsParams
 from .gpu_detect import detect_backend
 from .inline_ref import (
@@ -290,11 +290,22 @@ def create_app(
     wrapper_root = Path(wrapper_root) if wrapper_root is not None else WRAPPER_ROOT
     state_dir = Path(state_dir) if state_dir is not None else wrapper_root / ".state"
     jobs = JobRegistry()
-    cache = ResponseCache(config.response_cache_minutes, config.response_cache_max_mb, jobs)
+    cache_on = config.response_cache_minutes != 0
+    cache = ResponseCache(
+        config.response_cache_minutes,
+        response_cache.cache_folder(config) if cache_on else None,
+        jobs,
+        sweep_minutes=config.response_cache_sweep_minutes,
+        stale_days=response_cache.stale_days(config) if cache_on else 0.0,
+    )
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         eng = engine
+        reason = response_cache_reason(config)
+        if reason:
+            ndjson.error(reason, fatal=True)
+            raise RuntimeError("invalid response cache settings")
         if eng is None:
             # Fail fast on a busy port: uvicorn binds AFTER lifespan startup, so
             # without this we'd load every model (~minute on GPU) and only then
@@ -312,6 +323,11 @@ def create_app(
         await eng.start()
         app.state.engine = eng
         app.state.jobs = jobs
+        cache.open()
+        if cache.forever:
+            days = cache.snapshot()["stale_days"]
+            key = "server.cache_forever" if days else "server.cache_forever_keep"
+            ndjson.log(i18n.t(key, dir=config.response_cache_dir, days=f"{days:g}"))
         ndjson.ready(config.host, config.port, eng.backend, eng.device, eng.max_workers)
 
         watchdog: Optional[asyncio.Task] = None
@@ -325,8 +341,10 @@ def create_app(
                 with contextlib.suppress(asyncio.CancelledError):
                     await watchdog
             await eng.aclose()
+            await cache.aclose()
 
     app = FastAPI(title="F5-TTS Wrapper", lifespan=lifespan)
+    app.state.response_cache = cache
     api_key_dep = _require_api_key(config)
     # One limiter per app: its window is process state, like the engine's queue.
     limiter = RateLimiter(
@@ -406,16 +424,19 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc))
 
     def _cache_key(eng: Engine, req: TtsRequest, reference: Reference, language) -> tuple:
-        """Everything a request varies that changes the sound. Process-level
-        options (engine, pocket_*, qwen_*, …) are constant for the cache's
-        lifetime, which is this process."""
+        """Everything a request varies that changes the sound. Process options
+        (engine, pocket_*, qwen_*, …) pick the cache folder instead, see
+        response_cache.cache_folder."""
         if isinstance(reference, InlineReference):
             text_hash = hashlib.sha256(reference.text.encode("utf-8")).hexdigest()
-            voice: tuple = ("inline", reference.voice_id, text_hash)
+            audio_hash = hashlib.sha256((req.ref_audio or "").encode("ascii", "replace")).hexdigest()
+            voice: tuple = ("inline", reference.voice_id, text_hash, audio_hash)
         else:
             voice_key = getattr(eng.samples, "voice_key", None)
+            voice_stamp = getattr(eng.samples, "voice_stamp", None)
             name = voice_key(reference) if voice_key else str(reference)
-            voice = ("sample", name, req.ref_text or "")
+            stamp = voice_stamp(reference) if voice_stamp else ()
+            voice = ("sample", name, req.ref_text or "", stamp)
         return (config.tts_backend, language, req.text, voice, float(req.speed), int(req.nfe_step))
 
     @app.post("/tts", dependencies=[Depends(api_key_dep)])
@@ -444,7 +465,7 @@ def create_app(
                 headers={"Retry-After": str(exc.retry_after)},
             )
         key = _cache_key(eng, req, reference, language)
-        gen, how = (None, "") if req.no_cache else cache.lookup(key)
+        gen, how = (None, "") if req.no_cache else await cache.lookup(key)
         if gen is None:
             params = TtsParams(
                 sample=req.sample or "",
@@ -461,6 +482,11 @@ def create_app(
                     await eng.resolve_ref_text(params, reference)
                 except MissingRefText as exc:
                     raise HTTPException(status_code=422, detail=str(exc))
+            # Another request may have started this line while we awaited.
+            joined = None if req.no_cache else cache.join_existing(key)
+            if joined is not None:
+                gen, how = joined
+        if gen is None:
             # Only a NEW generation takes a queue slot; joining one or a cache
             # hit costs no worker.
             try:
@@ -608,7 +634,7 @@ def create_app(
         return {
             **_engine(request).health(),
             "rate_limit": limiter.snapshot(),
-            "response_cache": cache.snapshot(),
+            "response_cache": {**cache.snapshot(), "dir": config.response_cache_dir},
             "features": ["engines"],
         }
 

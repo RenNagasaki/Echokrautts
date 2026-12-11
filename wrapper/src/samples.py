@@ -125,6 +125,30 @@ class SampleService:
             return resolved.parent.name + "/"
         return resolved.stem
 
+    def voice_stamp(self, path: Path) -> tuple:
+        """(name relative to samples/, size, mtime_ns) of every audio clip of
+        the voice ``path`` belongs to, sorted.
+
+        Part of the response cache key, so a new or replaced clip is a new
+        voice. Sidecar transcripts are left out on purpose: ASR writes them
+        during the first generation, which must not invalidate that very entry.
+        """
+        base = self._dir.resolve()
+        resolved = Path(path).resolve()
+        clips = [resolved] if resolved.parent == base else self._audio_files_in(resolved.parent)
+        out = []
+        for clip in clips:
+            try:
+                st = clip.stat()
+            except OSError:
+                continue
+            try:
+                name = clip.relative_to(base).as_posix()
+            except ValueError:
+                name = clip.name
+            out.append((name, st.st_size, st.st_mtime_ns))
+        return tuple(sorted(out))
+
     def _stem(self, name: str) -> str:
         """Strip a trailing audio extension; leave any other name untouched."""
         if Path(name).suffix.lower() in self._config.normalized_exts:

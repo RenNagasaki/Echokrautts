@@ -211,6 +211,24 @@ MESSAGES: dict[str, dict[str, str]] = {
         "fr": "rocm_conv doit valoir l'une de ces valeurs : {modes}, reçu : '{value}'.",
         "ja": "rocm_conv は {modes} のいずれかである必要があります（指定値: '{value}'）。",
     },
+    "config.response_cache_minutes_invalid": {
+        "en": "response_cache_minutes must be 0 (off), a positive number of minutes or -1 (keep forever), got '{value}'.",
+        "de": "response_cache_minutes muss 0 (aus), eine positive Minutenzahl oder -1 (für immer behalten) sein, erhalten: '{value}'.",
+        "fr": "response_cache_minutes doit valoir 0 (désactivé), un nombre positif de minutes ou -1 (conserver indéfiniment), reçu : '{value}'.",
+        "ja": "response_cache_minutes は 0（無効）、正の分数、または -1（無期限に保持）である必要があります（指定値: '{value}'）。",
+    },
+    "config.response_cache_sweep_invalid": {
+        "en": "response_cache_sweep_minutes must be a positive number of minutes, got '{value}'.",
+        "de": "response_cache_sweep_minutes muss eine positive Minutenzahl sein, erhalten: '{value}'.",
+        "fr": "response_cache_sweep_minutes doit être un nombre positif de minutes, reçu : '{value}'.",
+        "ja": "response_cache_sweep_minutes は正の分数である必要があります（指定値: '{value}'）。",
+    },
+    "config.response_cache_stale_days_invalid": {
+        "en": "response_cache_stale_days must be 'auto', 0 (never) or a positive number of days, got '{value}'.",
+        "de": "response_cache_stale_days muss 'auto', 0 (nie) oder eine positive Zahl von Tagen sein, erhalten: '{value}'.",
+        "fr": "response_cache_stale_days doit valoir 'auto', 0 (jamais) ou un nombre positif de jours, reçu : '{value}'.",
+        "ja": "response_cache_stale_days は 'auto'、0（削除しない）、または正の日数である必要があります（指定値: '{value}'）。",
+    },
     # ------------------------------------------------------- bootstrap steps
     "step.uv_present": {
         "en": "uv present", "de": "uv vorhanden", "fr": "uv présent", "ja": "uv は導入済み",
@@ -413,6 +431,18 @@ MESSAGES: dict[str, dict[str, str]] = {
         "de": "Port {host}:{port} ist schon belegt — läuft noch eine andere Wrapper-Instanz?",
         "fr": "Le port {host}:{port} est déjà utilisé — une autre instance du wrapper tourne-t-elle encore ?",
         "ja": "ポート {host}:{port} は既に使用中です — 別のラッパーがまだ動作していませんか？",
+    },
+    "server.cache_forever": {
+        "en": "Response cache keeps lines forever in {dir}; lines of old settings are deleted after {days} days unused.",
+        "de": "Der Antwort-Cache behält Zeilen für immer in {dir}; Zeilen alter Einstellungen werden nach {days} Tagen ohne Nutzung gelöscht.",
+        "fr": "Le cache des réponses conserve les répliques indéfiniment dans {dir} ; celles d'anciens réglages sont supprimées après {days} jours sans utilisation.",
+        "ja": "応答キャッシュは {dir} にセリフを無期限に保持します。古い設定のセリフは {days} 日間使われないと削除されます。",
+    },
+    "server.cache_forever_keep": {
+        "en": "Response cache keeps lines forever in {dir}; lines of old settings are never deleted automatically.",
+        "de": "Der Antwort-Cache behält Zeilen für immer in {dir}; Zeilen alter Einstellungen werden nie automatisch gelöscht.",
+        "fr": "Le cache des réponses conserve les répliques indéfiniment dans {dir} ; celles d'anciens réglages ne sont jamais supprimées automatiquement.",
+        "ja": "応答キャッシュは {dir} にセリフを無期限に保持します。古い設定のセリフが自動的に削除されることはありません。",
     },
     # ------------------------------------------------------------- voicepack
     "voicepack.searching": {

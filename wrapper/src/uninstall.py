@@ -1,7 +1,8 @@
 """Inventory and uninstall of one engine (plan 2026-12-07-engine-uninstall).
 
-An engine's footprint is its weights (``model_paths`` of its model modules) and,
-when no other installed engine shares it, its group's venv. Everything is
+An engine's footprint is its weights (``model_paths`` of its model modules), its
+response cache folder ``<response cache root>/<id>`` and, when no other
+installed engine shares it, its group's venv. Everything is
 computed and guarded before anything is touched; then the markers go first, so
 an interrupted uninstall can only ever look "not installed" to the bootstrap,
 and each target leaves its place with ONE rename into a trash folder on the same
@@ -27,6 +28,7 @@ from . import asr, engines, hfcache, install_state, ndjson
 
 ROOT_WRAPPER = "wrapper"
 ROOT_MODELS = "models"
+ROOT_CACHE = "cache"
 
 QWEN_DIRNAME = "qwen"
 HF_TOKEN_FILES = ("token", "stored_tokens")
@@ -70,10 +72,23 @@ class _Context:
     backend: str
     installed: list[str]
     models_ok: bool
+    cache_ok: bool
 
     @property
     def models_path(self) -> Path:
         return Path(self.config.models_path)
+
+    @property
+    def cache_path(self) -> Path:
+        return Path(self.config.response_cache_path)
+
+    @property
+    def problem(self) -> Optional[str]:
+        if not self.models_ok:
+            return "unsafe_models_dir"
+        if not self.cache_ok:
+            return "unsafe_cache_dir"
+        return None
 
 
 # ----------------------------------------------------------------- the guard
@@ -89,18 +104,23 @@ def guard_target(
     venv_dirs: list[Path],
     shared: list[Path],
     shared_roots: list[Path],
+    cache_path: Optional[Path] = None,
 ) -> Optional[str]:
     """Why ``target`` must not be deleted; None when it may.
 
     ``shared``: the target is or sits inside a shared entry (not ours, skip
-    quietly). ``outside_models_dir``: neither strictly below ``models_path`` nor
-    one of the wrapper's venvs. ``shared_root``: a shared root itself
+    quietly). ``outside_models_dir``: neither strictly below ``models_path``,
+    nor strictly below ``cache_path`` (the response cache root), nor one of the
+    wrapper's venvs. ``shared_root``: a shared root itself
     (``models/.locks``); entries inside one are fine. ``contains_shared``: the
     target holds a shared entry or root.
     """
     t = _norm_entry(target)
     venvs = {_norm_entry(v) for v in venv_dirs}
-    if t not in venvs and not install_state.inside(t, install_state.norm(models_path)):
+    allowed = [install_state.norm(models_path)]
+    if cache_path is not None:
+        allowed.append(install_state.norm(cache_path))
+    if t not in venvs and not any(install_state.inside(t, root) for root in allowed):
         return "outside_models_dir"
     for entry in shared:
         s = _norm_entry(entry)
@@ -182,6 +202,7 @@ def _context(config, wrapper_root: Path, state_dir: Path, active_id: str) -> _Co
         backend=install_state.detection_backend(state_dir),
         installed=installed,
         models_ok=install_state.models_dir_problem(config.models_path, wrapper_root) is None,
+        cache_ok=install_state.config_cache_dir_problem(config, wrapper_root) is None,
     )
 
 
@@ -204,6 +225,7 @@ def _shared_roots(ctx: _Context) -> list[Path]:
         hfcache.modules_cache(models),
         hfcache.remote_code_dir(models),
         models / "tts",
+        ctx.cache_path,
     ]
 
 
@@ -218,12 +240,15 @@ def _plan(ctx: _Context, engine_id: str) -> Plan:
     shared = _fixed_shared(ctx)
     for other in others:
         shared.extend(engine_paths(ctx.config, other))
+    shared.extend(ctx.cache_path / other for other in engines.ENGINES if other != engine_id)
     if spec.group == engines.QWEN_GROUP and not any(engines.ENGINES[o].group == engines.QWEN_GROUP for o in others):
         own.append(ctx.models_path / QWEN_DIRNAME)
 
     candidates: list[Target] = []
     if ctx.models_ok:
         candidates += [Target(p, ROOT_MODELS, ctx.models_path) for p in own]
+    if ctx.models_ok and ctx.cache_ok:
+        candidates.append(Target(ctx.cache_path / engine_id, ROOT_CACHE, ctx.cache_path))
     if venv_goes:
         venv = install_state.venv_dir(ctx.wrapper_root, group)
         candidates.append(Target(venv, ROOT_WRAPPER, ctx.wrapper_root, venv=True))
@@ -233,7 +258,7 @@ def _plan(ctx: _Context, engine_id: str) -> Plan:
     for target in _outermost(candidates):
         if not os.path.lexists(install_state.long_path(target.path)):
             continue
-        reason = guard_target(target.path, ctx.models_path, venv_dirs, shared, roots)
+        reason = guard_target(target.path, ctx.models_path, venv_dirs, shared, roots, ctx.cache_path)
         if reason == "shared":
             continue
         if reason is not None:
@@ -269,6 +294,9 @@ def _prepare(config, wrapper_root: Path, state_dir: Path, engine_id: str, active
     problem = install_state.models_dir_problem(config.models_path, wrapper_root)
     if problem is not None:
         raise UninstallError("unsafe_models_dir", problem)
+    problem = install_state.config_cache_dir_problem(config, wrapper_root)
+    if problem is not None:
+        raise UninstallError("unsafe_cache_dir", problem)
     ctx = _context(config, wrapper_root, state_dir, active_id)
     try:
         plan = _plan(ctx, engine_id)
@@ -314,9 +342,10 @@ def inventory(config, wrapper_root: Path, state_dir: Path, active_id: str) -> di
             "active": active,
             "model_bytes": 0,
             "venv_bytes": 0,
+            "cache_bytes": 0,
             "removable": False,
             "blocked_by": [],
-            "problem": None if ctx.models_ok else "unsafe_models_dir",
+            "problem": ctx.problem,
         }
         try:
             plan = _plan(ctx, engine_id)
@@ -324,8 +353,9 @@ def inventory(config, wrapper_root: Path, state_dir: Path, active_id: str) -> di
             row["problem"] = "invalid_config"
             rows.append(row)
             continue
-        row["model_bytes"] = sum(size(t.path) for t in plan.targets if not t.venv)
+        row["model_bytes"] = sum(size(t.path) for t in plan.targets if t.root_label == ROOT_MODELS)
         row["venv_bytes"] = sum(size(t.path) for t in plan.targets if t.venv)
+        row["cache_bytes"] = sum(size(t.path) for t in plan.targets if t.root_label == ROOT_CACHE)
         row["blocked_by"] = [t.relative() for t, _ in plan.blocked]
         row["removable"] = (
             managed
@@ -337,7 +367,7 @@ def inventory(config, wrapper_root: Path, state_dir: Path, active_id: str) -> di
         rows.append(row)
     trash = sum(
         size(entry)
-        for root in install_state.trash_roots(config.models_path, wrapper_root)
+        for root in install_state.trash_roots(config, wrapper_root)
         for entry in install_state.trash_entries(Path(root))
     )
     return {"managed": managed, "active": active_id, "trash_bytes": trash, "engines": rows}
@@ -393,10 +423,10 @@ def uninstall(
     ndjson.log(f"engine uninstall start: {engine_id}")
     ctx, plan = _prepare(config, wrapper_root, state_dir, engine_id, active_id)
     wrapper_root, state_dir = ctx.wrapper_root, ctx.state_dir
-    volumes = _volume_roots([wrapper_root, ctx.models_path], device)
+    volumes = _volume_roots([wrapper_root, ctx.models_path, ctx.cache_path], device)
     free_before = [_free(disk_usage, v) for v in volumes]
 
-    trash_roots = install_state.trash_roots(ctx.models_path, wrapper_root)
+    trash_roots = install_state.trash_roots(config, wrapper_root)
     for root in trash_roots:
         install_state.purge_trash(root, remove)
 

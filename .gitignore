@@ -2,6 +2,7 @@
 # (The install-state ignores for the bare-metal install live in wrapper/.gitignore.)
 /models/
 /samples/
+/cache/
 # tools/windows-test.sh: results fetched back from the Windows PC
 /windows-test-out/
 .env

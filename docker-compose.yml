@@ -48,6 +48,9 @@ services:
       # and are downloaded here on first start. One folder can serve several
       # engine images; each fetches only its own weights.
       - ./models:/data/models
+      # Generated speech (response cache): identical lines are served from here
+      # instead of generated again, also after the container is recreated.
+      - ./cache:/data/cache
     deploy:
       resources:
         reservations:

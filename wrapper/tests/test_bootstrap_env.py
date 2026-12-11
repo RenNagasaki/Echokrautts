@@ -112,3 +112,17 @@ def test_server_env_of_qwen_has_no_hub_kernel_switch(bootstrap, monkeypatch, tmp
     monkeypatch.delenv("USE_HUB_KERNELS", raising=False)
     env = bootstrap._server_env(Config(tts_backend="qwen-0.6b", models_dir=str(tmp_path / "models")))
     assert "USE_HUB_KERNELS" not in env
+
+
+def test_stale_days_auto_is_decided_by_the_host_pid_not_the_bootstrap_pid(bootstrap, monkeypatch, tmp_path):
+    # The bootstrap always hands the server a parent pid (its own), so the
+    # "started by the local plugin" decision has to be made here.
+    monkeypatch.setattr(bootstrap.os, "getpid", lambda: 4242)
+    standalone = bootstrap._server_env(Config(models_dir=str(tmp_path / "models")))
+    plugin = bootstrap._server_env(Config(parent_pid=99, models_dir=str(tmp_path / "models")))
+    explicit = bootstrap._server_env(
+        Config(parent_pid=99, response_cache_stale_days=5.0, models_dir=str(tmp_path / "models"))
+    )
+    assert standalone["F5W_RESPONSE_CACHE_STALE_DAYS"] == "0.0"
+    assert plugin["F5W_RESPONSE_CACHE_STALE_DAYS"] == "30.0"
+    assert explicit["F5W_RESPONSE_CACHE_STALE_DAYS"] == "5.0"

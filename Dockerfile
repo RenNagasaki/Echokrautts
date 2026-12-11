@@ -109,6 +109,7 @@ ENV PATH="/opt/venv/bin:$PATH" \
     F5W_GPU_BACKEND=${RUNTIME_GPU_BACKEND} \
     F5W_SAMPLES_DIR=/data/samples \
     F5W_MODELS_DIR=/data/models \
+    F5W_RESPONSE_CACHE_DIR=/data/cache/tts \
     F5W_HOST=0.0.0.0 \
     F5W_PORT=8765 \
     F5W_LANGUAGE=de \
@@ -125,9 +126,9 @@ RUN F5W_GPU_BACKEND="${GPU_BACKEND}" \
     F5W_TORCHAUDIO_VERSION="${TORCHAUDIO_VERSION}" \
     /opt/venv/bin/python /app/wrapper/bootstrap/bootstrap.py --verify-only \
     && test ! -e /app/wrapper/.state \
-    && mkdir -p /data/samples /data/models
+    && mkdir -p /data/samples /data/models /data/cache
 
-VOLUME ["/data/samples", "/data/models"]
+VOLUME ["/data/samples", "/data/models", "/data/cache"]
 
 EXPOSE 8765
 

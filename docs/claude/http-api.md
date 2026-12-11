@@ -96,25 +96,48 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   one-hour window is tested in microseconds.
 - `src/wav.py` — `wav_header()` / `wrap_pcm()`: the 44-byte canonical RIFF header, hand-written and
   unit-tested against stdlib `wave` (a parser accepting it is the actual contract).
-- `src/response_cache.py` — **Antwort-Cache + geteilte Generierung (2026-11-13).** `ResponseCache`
-  (`response_cache_minutes` Default 5, 0 = aus inkl. Teilen; `response_cache_max_mb` 128, LRU).
-  Eine Generierung = `SharedGeneration`: läuft als asyncio-Task über `eng.stream(producer_job, …)`,
-  puffert alle PCM-Teile; Clients lesen per `subscribe()` erst den Puffer, dann live (Warten in
-  50-ms-Scheiben, weil `/cancel` ein threading.Event setzt, das keinen asyncio-Waiter weckt).
-  **Jeder Client hat einen EIGENEN Job** (`X-Job-Id`); die Generierung hat einen internen
-  Producer-Job, der nie herausgegeben wird. `detach()` (finally von `subscribe`, also auch bei
-  Verbindungsabbruch) zählt herunter; erst bei 0 wird der Producer-Job gecancelt. Gespeichert wird
-  nur `complete` (Producer-Job `DONE`, kein Fehler); ein laufender Eintrag, dessen Producer schon
-  gecancelt ist, wird bei `lookup` NICHT mehr geteilt (der Nachzügler bekäme sonst einen
-  abgeschnittenen Clip). `no_cache` überspringt `lookup`, löscht den alten Eintrag, markiert eine noch
-  laufende alte Generierung `storable=False` (ihre Clients bekommen sie trotzdem fertig).
-  **Schlüssel** (`server._cache_key`): Backend, aufgelöste Sprache, Text, Stimme
-  (`SampleService.voice_key`: Ordnername für Stimmordner, sonst Dateistamm — gleiche Stimme trifft
-  trotz Zufallsclip; Inline: `voice_id` + sha256 von `ref_text`), Request-`ref_text`, `speed`,
-  `nfe_step`. Prozess-Optionen gehören nicht hinein (Cache stirbt mit dem Prozess). Nur eine NEUE
-  Generierung ruft `eng.admit()` (Queue-Platz); Treffer/Teilen kosten keinen Worker. Der Rate-Limiter
-  zählt weiterhin jede Anfrage. Header `X-Cache` (miss/shared/hit/bypass/off), `/health
-  response_cache`. Die Web-UI schickt immer `no_cache: true`. Tests: `tests/test_response_cache.py`.
+- `src/response_cache.py` — **Antwort-Cache + geteilte Generierung (2026-11-13, auf der Platte seit
+  2026-12-11, Plan `2026-12-10-response-cache-disk`).** `response_cache_minutes` Default 5, `0` = aus
+  (kein Speichern, kein Teilen, Ordner bleibt unberührt — das Plugin schickt 0 für seine abgehakte
+  Checkbox, deshalb heißt dauerhaft `-1`), `-1` = für immer. Andere Werte, `nan`,
+  `response_cache_sweep_minutes <= 0` → `response_cache_reason` (i18n) als fatales NDJSON-Error im
+  `lifespan` VOR dem `if eng is None`-Zweig. Kein Größenlimit, auch kein MB-Deckel mehr.
+  **Laufende** Generierungen wie bisher nur im RAM (`SharedGeneration`, asyncio-Task über
+  `eng.stream(producer_job, …)`, Clients per `subscribe()` erst Puffer, dann live, Warten in
+  50-ms-Scheiben). **Jeder Client hat einen EIGENEN Job** (`X-Job-Id`); der Producer-Job wird nie
+  herausgegeben, `detach()` zählt herunter, erst bei 0 wird er gecancelt; nur `complete` wird
+  gespeichert; ein laufender Eintrag mit schon gecanceltem Producer wird nicht mehr geteilt.
+  **Fertige** Einträge: rohe s16-PCM-Datei `<cache root>/<engine>/<CACHE_FORMAT>-<fp[:16]>/<h[:2]>/<h>.pcm`
+  (`.part` per `mkstemp` + `os.replace`, mtime = Erzeugung mit injizierbarer Wanduhr). Bis die Datei
+  liegt, steht die Generierung in `_pending` und gilt als HIT (sonst würde das „hit direkt nach
+  bypass“ des Plugin-Selbsttests zum miss). **Alle Cache-Datei-I/O auf EINEM Thread** (FIFO): Lesen,
+  Ersetzen, Löschen derselben Datei überlappen nie (auch Windows-Sperren). Sequenznummer je
+  Eintrags-Hash, ein veralteter Schreibauftrag wird übersprungen; `_pending` wird nur entfernt, wenn
+  es noch dieselbe Generierung ist. Lookup-Reihenfolge laufend → pending → Platte, nach dem Warten
+  auf die Platte erneut `join_existing`; `server.tts` prüft vor `admit()` noch einmal (nicht bei
+  `no_cache`). Ein Platten-Treffer ist eine fertige Generierung mit nicht registriertem DONE-Job.
+  **Fingerprint-Ordner** (einmal in `create_app`): sha256 aller Config-Felder außer
+  `OPERATIONAL_FIELDS` (feste Liste; ein neues Feld macht den Cache im Zweifel ungültig, ein Test
+  zwingt zur Einordnung jedes neuen Felds) plus Stempel des Custom-Modell-Ordners. **Eintrags-Hash**:
+  Backend, aufgelöste Sprache, Text, Stimme (`SampleService.voice_stamp`: Name/Größe/mtime_ns aller
+  AUDIO-Clips der Stimme, Sidecar-`.txt` bewusst NICHT, weil ASR sie bei der ersten Generierung
+  schreibt; Inline: `voice_id`, sha256 von `ref_text` und von `ref_audio`), Request-`ref_text`,
+  `speed`, `nfe_step`. Antworten aus Inline-Referenzen werden gespeichert (User 2026-12-10), die
+  Referenz selbst nie. **Sweep** im Hintergrund beim Start und alle `response_cache_sweep_minutes`,
+  ein Auftrag je Shard/Fremdordner (Lookups kommen dazwischen): abgelaufene `.pcm`, `.part` > 1 h,
+  Fremd-Fingerprint-Ordner — bei Fenster > 0 nach Alter der Dateien, bei `-1` ganz, wenn ihr
+  `.last-used` älter als `response_cache_stale_days` ist (None = auto: 30, wenn vom lokalen Plugin
+  gestartet, sonst 0 = nie; User 2026-12-11). Weil der Bootstrap dem Server IMMER eine `parent_pid` gibt
+  (notfalls seine eigene), entscheidet `bootstrap._server_env` anhand eines expliziten `--parent-pid`
+  und reicht den Wert als `F5W_RESPONSE_CACHE_STALE_DAYS` durch; `"auto"` in config.json = None. Nicht passende Dateien bleiben.
+  Zähler inkrementell, `/health` scannt nie. Beim Beenden: Sweep abbrechen, Executor bis 5 s leeren.
+  Plattenfehler → `ndjson.log_once`-Warnung je Art, Antwort normal, nichts gespeichert. Nur eine NEUE
+  Generierung ruft `eng.admit()`; Treffer/Teilen kosten keinen Worker, der Rate-Limiter zählt jede
+  Anfrage. Header `X-Cache` (miss/shared/hit/bypass/off), `/health response_cache`: `enabled,
+  forever, minutes, stale_days, dir` (Config-String, nie der absolute Pfad), `entries, mb, running,
+  hits, shared, misses, bypassed`. Die Web-UI schickt immer `no_cache: true`. Tests:
+  `tests/test_response_cache.py`; `conftest.py` biegt `Config.response_cache_path` für alle Tests nach
+  `tmp_path` um.
 - **OmniVoice (2026-12-03):** `/health` trägt `omnivoice_steps` (int) nur bei Engine `omnivoice`, bei allen
   anderen fehlt das Feld. `/tts` ohne Transkript für die Referenz → **422** mit `omnivoice.no_ref_text`
   (Vorprüfung in `server.py` vor `admit()` über `Engine.resolve_ref_text`, `MissingRefText`;
@@ -125,13 +148,14 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
   Backend-Tab). `/health.features` enthält `"engines"`; ein 404 OHNE `detail.reason` heißt also
   "Wrapper zu alt", ein 404 mit `reason: unknown_engine` eine unbekannte id.
   - `GET /engines` -> `{managed, active, trash_bytes, engines: [{id, name, group, installed, active,
-    model_bytes, venv_bytes, removable, blocked_by, problem}]}` in `KNOWN_BACKENDS`-Reihenfolge.
+    model_bytes, venv_bytes, cache_bytes, removable, blocked_by, problem}]}` in `KNOWN_BACKENDS`-Reihenfolge.
+    `cache_bytes` (seit 2026-12-11) = Antwort-Cache-Ordner der Engine; zählt nicht in `removable`.
     `venv_bytes` = was das venv freigäbe (0, wenn eine andere installierte Engine der Gruppe es
     behält). Gezählt wird nur, was Löschen wirklich frei macht: Dateien mit `os.lstat().st_nlink == 1`
     (uv verlinkt venv-Dateien per Hardlink aus seinem Cache), Links nie verfolgt. Berechnet im Executor,
     60 s bzw. bis zur nächsten Deinstallation gecacht; ein `GET`, das vor dem Ende einer Deinstallation
     begann, liefert sein Ergebnis aus, legt es aber nicht in den Cache (Generationszähler).
-    `problem`: `null`, `unsafe_models_dir` (Modellordner = Laufwerkswurzel/Home/Wrapper-Ordner/dessen
+    `problem`: `null`, `unsafe_cache_dir` (Cache-Wurzel unsicher, siehe engine-uninstall.md), `unsafe_models_dir` (Modellordner = Laufwerkswurzel/Home/Wrapper-Ordner/dessen
     Vorfahr; dann wird nichts gezählt) oder `invalid_config` (ein Config-Eintrag der Engine ist
     ungültig, z. B. eine kaputte Qwen-Repo-id). `removable` = `managed` UND nicht aktiv UND
     `problem == null` UND `blocked_by` leer UND (installiert ODER `model_bytes + venv_bytes > 0`).
@@ -142,7 +166,7 @@ Aus der Root-`CLAUDE.md` verschoben (2026-11-13).
     Prüfreihenfolge: 401 (API-Key) -> 403 `not_local` (nur Loopback, auch `::ffff:127.0.0.1`) -> 403
     `cross_origin` (JEDER `Origin`-Header, auch `null`; `Host` nicht localhost/127.0.0.1/[::1]) -> 415
     `json_required` -> 403 `confirm_mismatch` -> 404 `unknown_engine` -> 409 `not_managed` (kein
-    `.state`, z. B. Docker) / `unsafe_models_dir` / `invalid_config` -> 409 `active_engine` (auch jedes
+    `.state`, z. B. Docker) / `unsafe_models_dir` / `unsafe_cache_dir` / `invalid_config` -> 409 `active_engine` (auch jedes
     Ziel, das `sys.prefix` enthält) -> 409 `busy`. Fehlerform `{"detail": {"reason", "message"}}`.
     **Warum so streng:** `api_key` ist per Default leer; ohne Origin-/Content-Type-Prüfung könnte jede
     Webseite im Browser des Nutzers per `fetch` ohne Preflight eine Engine löschen. Hinter einem

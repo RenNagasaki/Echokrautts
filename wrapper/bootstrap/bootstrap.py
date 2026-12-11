@@ -34,7 +34,8 @@ from pathlib import Path
 WRAPPER_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(WRAPPER_ROOT))
 
-from src import engines, gpu_detect, i18n, install_state, instance, ndjson, procutil  # noqa: E402
+from src import engines, gpu_detect, i18n, install_state, instance, ndjson, procutil, response_cache  # noqa: E402
+from src import config as config_mod  # noqa: E402
 from src.config import load_config  # noqa: E402
 
 TOTAL_STEPS = 6
@@ -208,7 +209,7 @@ def _purge_trash(config) -> None:
     """
     stayed: list[Path] = []
     try:
-        for root in install_state.trash_roots(config.models_path, WRAPPER_ROOT):
+        for root in install_state.trash_roots(config, WRAPPER_ROOT):
             stayed += install_state.purge_trash(root)
     except Exception as exc:  # noqa: BLE001 - best effort, see docstring
         ndjson.log(f"trash purge failed: {exc}", level="warning")
@@ -1160,6 +1161,10 @@ def _server_env(config) -> dict:
     # --parent-pid (e.g. the C# host) wins; otherwise watch bootstrap itself.
     # Set AFTER the bulk forwarding, which would otherwise write a bare "".
     env["F5W_PARENT_PID"] = str(config.parent_pid or os.getpid())
+    # The server sees a parent pid either way, so "started by the local plugin"
+    # (an explicit --parent-pid) is decided here for the auto stale days.
+    if config_mod.response_cache_stale_days_setting(config.response_cache_stale_days) is None:
+        env["F5W_RESPONSE_CACHE_STALE_DAYS"] = str(response_cache.stale_days(config))
     # Both engines are installed; the XTTS env is harmless for the F5 backend.
     # Accept the CPML non-interactively and keep XTTS weights under models/.
     env["COQUI_TOS_AGREED"] = "1"

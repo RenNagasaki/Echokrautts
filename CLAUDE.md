@@ -82,7 +82,7 @@ wenn eine Datei dort gelesen wird; die Dateien unter `docs/claude/` laden NIE vo
 ## Docs & licenses (repo ROOT, not `wrapper/`)
 - `README.md` — user-facing docs (backends, **Docker**, HTTP API, languages, licensing). The Docker
   section is the deployment reference: images/tags (one engine per image, 12 images from
-  `docker/images.json`, migration table for the old all-in-one tags), both volumes and what breaks without them, the
+  `docker/images.json`, migration table for the old all-in-one tags), all three volumes (samples, models, response cache) and what breaks without them, the
   `F5W_*` table with image defaults, the two container-only vars (`ECHOKRAUTTS_SKIP_DOWNLOAD`,
   `UVICORN_LOG_LEVEL`), a compose-free `docker run`, and the two build workflows. Two traps are
   spelled out there because they are non-obvious: **`--gpus` must not be passed to the `-cpu` image**

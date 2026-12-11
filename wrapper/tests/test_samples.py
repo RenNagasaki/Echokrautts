@@ -229,3 +229,40 @@ def test_resolve_rejects_symlink_escape(tmp_path):
     service = SampleService(cfg)
     with pytest.raises(InvalidSample):
         service.resolve_path("link.wav")
+
+
+def _ns(path):
+    return path.stat().st_mtime_ns
+
+
+def test_voice_stamp_of_a_folder_lists_every_audio_clip_but_no_sidecar(folder_svc):
+    cfg, sdir, vdir = folder_svc
+    (vdir / "a.txt").write_text("transcript", encoding="utf-8")
+    service = SampleService(cfg)
+    stamp = service.voice_stamp(service.resolve_path("alph"))
+    assert stamp == (
+        ("alph/a.wav", 8, _ns(vdir / "a.wav")),
+        ("alph/b.wav", 8, _ns(vdir / "b.wav")),
+        ("alph/c.mp3", 8, _ns(vdir / "c.mp3")),
+    )
+
+
+def test_voice_stamp_is_the_same_whichever_clip_was_picked(folder_svc):
+    cfg, sdir, vdir = folder_svc
+    service = SampleService(cfg)
+    assert service.voice_stamp(vdir / "a.wav") == service.voice_stamp(vdir / "c.mp3")
+
+
+def test_voice_stamp_changes_when_a_clip_is_replaced(folder_svc):
+    cfg, sdir, vdir = folder_svc
+    service = SampleService(cfg)
+    before = service.voice_stamp(vdir / "a.wav")
+    (vdir / "b.wav").write_bytes(b"RIFF__longer__")
+    assert service.voice_stamp(vdir / "a.wav") != before
+
+
+def test_voice_stamp_of_a_single_file_is_only_that_file(svc):
+    service, sdir = svc
+    (sdir / "anna_de.txt").write_text("transcript", encoding="utf-8")
+    stamp = service.voice_stamp(service.resolve_path("anna_de.wav"))
+    assert stamp == (("anna_de.wav", 4, _ns(sdir / "anna_de.wav")),)

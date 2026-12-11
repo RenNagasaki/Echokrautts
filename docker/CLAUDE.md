@@ -61,7 +61,8 @@ gilt für `Dockerfile`, `docker-compose*.yml` und `.github/workflows/` im Repo-R
   `/dev/dri` + `group_add: video,render`. **Untested on AMD hardware** for every engine (user:
   assumed to work). Native Windows AMD (rocm_win) is the bootstrap's job, not an image.
 - Weights are **never baked in** (non-commercial licenses); they land in `/data/models` on first
-  start, `HEALTHCHECK --start-period=45m` because of that. Volumes `/data/samples` + `/data/models`,
+  start, `HEALTHCHECK --start-period=45m` because of that. Volumes `/data/samples` + `/data/models` +
+  `/data/cache` (response cache, `F5W_RESPONSE_CACHE_DIR=/data/cache/tts`, since 2026-12-11),
   `TTS_HOME=/data/models`. One models volume can serve several engine images.
 - **Workflows**: `docker-release.yml` (`release: published` + `workflow_dispatch` version/latest)
   builds all 12; `docker-build.yml` (manual: engine, variant, tag) pushes

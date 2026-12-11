@@ -202,12 +202,49 @@ def test_models_dir_problem_resolves_links(tmp_path, home):
 
 
 # --------------------------------------------------------------------- trash
-def test_trash_roots_take_the_models_dir_only_when_safe(tmp_path, home):
+def _dirs(wrapper: Path, models: Path, cache: Path, samples: Path | None = None) -> Config:
+    return Config(models_dir=str(models), response_cache_dir=str(cache),
+                  samples_dir=str(samples or wrapper / "samples"))
+
+
+def test_trash_roots_take_models_dir_and_cache_root_only_when_safe(tmp_path, home):
     wrapper = tmp_path / "echokrautts"
     wrapper.mkdir()
-    assert install_state.trash_roots(wrapper / "models", wrapper) == [wrapper, wrapper / "models"]
-    assert install_state.trash_roots(home, wrapper) == [wrapper]
-    assert install_state.trash_roots(wrapper, wrapper) == [wrapper]
+    models, cache = wrapper / "models", wrapper / "cache" / "tts"
+    assert install_state.trash_roots(_dirs(wrapper, models, cache), wrapper) == [wrapper, models, cache]
+    assert install_state.trash_roots(_dirs(wrapper, home, cache), wrapper) == [wrapper, cache]
+    assert install_state.trash_roots(_dirs(wrapper, wrapper, cache), wrapper) == [wrapper, cache]
+    assert install_state.trash_roots(_dirs(wrapper, models, home), wrapper) == [wrapper, models]
+    assert install_state.trash_roots(_dirs(wrapper, models, models), wrapper) == [wrapper, models]
+
+
+def test_cache_dir_problem_names_each_unsafe_root(tmp_path, home):
+    wrapper = tmp_path / "install" / "echokrautts"
+    models, samples = wrapper / "models", wrapper / "samples"
+    models.mkdir(parents=True)
+    samples.mkdir()
+    root = Path(os.path.abspath(os.sep))
+
+    def problem(cache: Path, models_path: Path = models):
+        return install_state.cache_dir_problem(cache, models_path, samples, wrapper)
+
+    assert problem(root) == f"response cache folder {root} is a filesystem root"
+    assert problem(home) == f"response cache folder {home} is the home folder"
+    assert problem(wrapper) == f"response cache folder {wrapper} is the wrapper folder"
+    assert problem(tmp_path / "install") == f"response cache folder {tmp_path / 'install'} contains the wrapper folder"
+    assert problem(models) == f"response cache folder {models} is the models folder"
+    assert problem(samples) == f"response cache folder {samples} is the samples folder"
+    elsewhere = tmp_path / "data"
+    assert problem(elsewhere, elsewhere / "models") == f"response cache folder {elsewhere} contains the models folder"
+
+
+def test_cache_dir_problem_accepts_normal_folders(tmp_path, home):
+    wrapper = tmp_path / "echokrautts"
+    models, samples = wrapper / "models", wrapper / "samples"
+    assert install_state.cache_dir_problem(wrapper / "cache" / "tts", models, samples, wrapper) is None
+    assert install_state.cache_dir_problem(models / "cache", models, samples, wrapper) is None
+    assert install_state.cache_dir_problem(home / "echokrautts-cache", models, samples, wrapper) is None
+    assert install_state.cache_dir_problem(tmp_path / "other-drive" / "tts", models, samples, wrapper) is None
 
 
 def test_trash_dir_is_created_with_its_marker(tmp_path):
@@ -295,6 +332,25 @@ def test_bootstrap_purges_wrapper_and_models_trash(bootstrap, tmp_path, home):
     assert not (tmp_path / ".echokrautts-trash").exists()
     assert not (models / ".echokrautts-trash").exists()
     assert bootstrap._logs == []
+
+
+def test_bootstrap_purges_a_marked_cache_trash_and_keeps_an_unmarked_one(bootstrap, tmp_path, home):
+    cache = tmp_path / "other-drive" / "tts"
+    _touch(install_state.trash_dir(cache) / "xtts-1" / "v1-0123" / "ab" / "abcd.pcm", 4)
+    config = Config(models_dir=str(tmp_path / "models"), response_cache_dir=str(cache))
+    bootstrap._purge_trash(config)
+    assert not (cache / ".echokrautts-trash").exists()
+
+    unmarked = _touch(cache / ".echokrautts-trash" / "precious.pcm", 3)
+    bootstrap._purge_trash(config)
+    assert unmarked.read_bytes() == b"xxx"
+    assert bootstrap._logs == []
+
+
+def test_bootstrap_skips_the_trash_of_an_unsafe_cache_root(bootstrap, tmp_path, home):
+    left = _touch(install_state.trash_dir(home) / "xtts-1" / "file.pcm", 2)
+    bootstrap._purge_trash(Config(models_dir=str(tmp_path / "models"), response_cache_dir=str(home)))
+    assert left.read_bytes() == b"xx"
 
 
 def test_bootstrap_skips_the_trash_of_an_unsafe_models_dir(bootstrap, tmp_path, home):

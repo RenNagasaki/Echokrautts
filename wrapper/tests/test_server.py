@@ -553,7 +553,7 @@ def test_engines_inventory_shape(install):
     xtts = {row["id"]: row for row in body["engines"]}["xtts"]
     assert xtts == {
         "id": "xtts", "name": "XTTS", "group": "classic", "installed": True, "active": False,
-        "model_bytes": 100, "venv_bytes": 0, "removable": True, "blocked_by": [], "problem": None,
+        "model_bytes": 100, "venv_bytes": 0, "cache_bytes": 0, "removable": True, "blocked_by": [], "problem": None,
     }
 
 

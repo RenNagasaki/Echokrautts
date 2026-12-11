@@ -5,6 +5,7 @@ uv.lock
 .venv-*/
 .state/
 models/
+cache/
 .echokrautts-trash/
 __pycache__/
 *.pyc

@@ -136,12 +136,13 @@ tag as `${ECHOKRAUTTS_TAG:-latest}-${ECHOKRAUTTS_ENGINE}-<variant>`.
 
 ### What you have to set
 
-**Volumes — two, and both matter.** Everything else in the image is read-only.
+**Volumes — three, and all of them matter.** Everything else in the image is read-only.
 
 | Container path | What belongs there | If you skip it |
 | --- | --- | --- |
 | `/data/samples` | Your voice samples. Either `<name>.wav` (also `.flac`/`.mp3`) or a folder `<name>/` holding several clips of the same voice — one is picked at random per request. The request only uses the **stem**, so `X`, `X.wav` and `X.mp3` all resolve to the same voice. OmniVoice and F5 also need `<name>.txt` with the transcript. Empty on first start → the container fetches the [Echokraut voice pack](#voice-samples) into it. | The voice pack is re-downloaded on every `docker run` and lost with the container. |
 | `/data/models` | Model weights plus the HuggingFace and Coqui caches. Deliberately **not** baked into the image: the weights are non-commercially licensed (F5 finetunes CC-BY-NC-4.0, XTTS-v2 CPML, …), so the container fetches its engine's weights on first start: F5 one language finetune (about 1.3 GB, `F5W_LANGUAGE`), XTTS about 2 GB, MOSS about 1 GB (model, codec and its ONNX export), OmniVoice about 3.3 GB, Qwen 0.6B about 2.3 GB, Qwen 1.7B about 4.5 GB, Pocket one small model per language. One folder can be shared by several engine images; each fetches only its own weights. | Works, but every `docker run` re-downloads up to several GB into the container's throwaway layer. |
+| `/data/cache` | Generated speech of the [response cache](#response-cache) (`/data/cache/tts/<engine>/`). Holds audio cloned from your voices, including voices sent inline. Safe to delete at any time. | Works, but every recreated container (`docker compose pull && docker compose up -d`) generates every line again. |
 
 **Port.** The server listens on `8765` inside the container (`EXPOSE 8765`); publish it with
 `-p 8765:8765` or the compose `ports:` entry. Change the *inside* port with `F5W_PORT` only if you
@@ -160,7 +161,8 @@ no separate Docker configuration schema. The ones that actually matter in a cont
 | `F5W_API_KEY` | unset | Requires `Authorization: Bearer <key>` on every endpoint. **Set it if the port is reachable from anywhere but the host** — the server binds `0.0.0.0`. |
 | `F5W_MAX_WORKERS` | `1` | Worker-pool ceiling. Each worker is a full model copy on the device, and one request is served by exactly one worker — more workers buy **concurrency, not speed**. Raise it only if several requests really arrive at once; free VRAM (`(free − reserve) ÷ per_job`) may still cap the count lower. `null` = derive it from VRAM, at most 4. |
 | `F5W_VOICEPACK_AUTO_DOWNLOAD` | `true` | Fetch the Echokraut voice pack when the samples volume is empty. Set `false` if you only ever use your own voices. |
-| `F5W_RESPONSE_CACHE_MINUTES` · `F5W_RESPONSE_CACHE_MAX_MB` | `5` · `128` | Identical `/tts` requests within the window get the same PCM again, also while the first run is still going (see [Response cache](#response-cache)). `0` minutes = off. |
+| `F5W_RESPONSE_CACHE_MINUTES` | `5` | Identical `/tts` requests within the window get the same PCM again from disk, also after a restart, and join a run that is still going (see [Response cache](#response-cache)). `0` = off, `-1` = keep forever. |
+| `F5W_RESPONSE_CACHE_DIR` · `F5W_RESPONSE_CACHE_SWEEP_MINUTES` · `F5W_RESPONSE_CACHE_STALE_DAYS` | `/data/cache/tts` · `10` · auto | Where cached lines live, how often expired ones are deleted, and after how many unused days the lines of old settings are deleted with `-1` (auto = never in Docker). |
 | `F5W_RATE_LIMIT_PER_HOUR` · `F5W_RATE_LIMIT_PER_IP_PER_HOUR` | `0` (off) | Sliding-window request limits on `/tts` → 429 + `Retry-After`. Worth setting whenever the port is reachable beyond the host; see [Rate limits](#rate-limits). |
 | `F5W_TRUST_FORWARDED_FOR` | `false` | Take the caller address from `X-Forwarded-For`. Only behind a proxy you control — a container behind one otherwise counts every caller as the proxy. |
 | `F5W_GPU_BACKEND` | `auto` (cuda images) · `rocm` · `cpu` | Forces the hardware backend instead of probing. Each image ships the right value; `cpu` as a deliberate fallback works only for the f5 and xtts images, OmniVoice and Qwen refuse the CPU. |
@@ -202,6 +204,7 @@ docker run -d --name echokrautts \
   -p 8765:8765 \
   -v "$PWD/samples:/data/samples" \
   -v "$PWD/models:/data/models" \
+  -v "$PWD/cache:/data/cache" \
   -e F5W_LANGUAGE=de \
   -e F5W_XTTS_FP16=true \
   ghcr.io/rennagasaki/echokrautts:latest-xtts-cuda
@@ -402,23 +405,35 @@ with no config edit; this also exposes it on your LAN, so set an `api_key` (then
 
 ### Response cache
 
-An identical `/tts` request — same text, language, voice (sample name or inline `voice_id` + `ref_text`),
-`ref_text`, `speed` and `nfe_step` — within `response_cache_minutes` (default 5) is **not generated
-again**: it gets the same PCM. A second client asking while the first run is still going joins it — it
-receives everything buffered so far, then the rest live, and costs no worker. The response header
-`X-Cache` says which case it was: `miss` (new run, stored when complete), `shared` (joined a running
-one), `hit` (finished copy), `bypass` (`"no_cache": true`) or `off`.
+An identical `/tts` request (same text, language, voice, `ref_text`, `speed` and `nfe_step`) is **not
+generated again**: it gets the same PCM. Finished lines are kept as files on disk, under
+`response_cache_dir` (default `cache/tts` next to `bootstrap/`, in Docker `/data/cache/tts`), so the
+cache costs no memory and survives a restart and a wrapper update. A second client asking while the
+first run is still going joins it: it receives everything buffered so far, then the rest live, and
+costs no worker. The response header `X-Cache` says which case it was: `miss` (new run, stored when
+complete), `shared` (joined a running one), `hit` (stored copy), `bypass` (`"no_cache": true`) or `off`.
 
+* **How long:** `response_cache_minutes` (default `5`). `0` = off (no storing, no sharing, the cache
+  folder is left alone), `-1` = keep forever. Every `response_cache_sweep_minutes` (default 10) and at
+  startup, lines older than the window are deleted; there is no size limit.
+* **What counts as identical** also covers everything that would change the sound after a restart:
+  the engine and its settings (steps, temperature, package pins, ...), your custom model, the audio
+  clips of the voice (adding or replacing a clip starts fresh; a transcript `.txt` does not), and the
+  audio of an inline reference. Lines of different settings live in separate folders.
+* **Old settings with `-1`:** when the wrapper was started by the Echokraut plugin on this PC, the
+  lines of settings you no longer use are deleted after **30 days** without use; switching back and
+  forth within that time loses nothing. Docker, standalone and remote instances keep them forever.
+  `response_cache_stale_days` overrides that (`0` = never). The wrapper says which applies at startup.
 * Every client has its own `X-Job-Id`. `/cancel/{id}` or a dropped connection detaches only that
   client; the generation stops when the **last** attached client has gone, and a cancelled or failed
   run is never stored.
 * `"no_cache": true` generates anew and replaces the stored copy (the plugin sends it when you
   regenerate a clip; the web UI always does).
-* Finished entries are capped by `response_cache_max_mb` (least recently used out) and expire after
-  the window. Engine options set at startup (`--tts-backend`, `pocket_*`, `qwen_*`, …) are not part of
-  the key — the cache lives in the process and dies with it. `/health` → `response_cache` shows the
-  counts.
-* MOSS is not deterministic, so a hit is "the same take again" — intended.
+* Deleting the cache folder (or one engine's folder in it) is always safe. One wrapper per engine
+  folder: two processes writing the same `<cache>/<engine>/` would clean up each other's lines.
+  Uninstalling an engine also deletes its cache folder.
+* `/health` → `response_cache` shows the counts, `forever`, `stale_days` and the configured `dir`.
+* MOSS is not deterministic, so a hit is "the same take again", intended.
 
 ### Rate limits
 

@@ -15,6 +15,7 @@ wrapper/.venv-*
 wrapper/.uv
 wrapper/.state
 wrapper/models
+wrapper/cache
 wrapper/samples
 wrapper/tests
 wrapper/conftest.py

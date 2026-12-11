@@ -36,12 +36,14 @@ class Tree:
         self.state = self.root / ".state"
         self.models = self.root / "models"
         self.samples = self.root / "samples"
+        self.cache = self.root / "cache" / "tts"
         self.state.mkdir(parents=True)
         self.models.mkdir()
         self.samples.mkdir()
 
     def config(self, **kw) -> Config:
         kw.setdefault("tts_backend", "f5")
+        kw.setdefault("response_cache_dir", str(self.cache))
         return Config(models_dir=str(self.models), samples_dir=str(self.samples), **kw)
 
     def file(self, rel: str, size: int, base: Path | None = None) -> Path:
@@ -72,7 +74,7 @@ class Tree:
         return uninstall.inventory(config or self.config(tts_backend=active), self.root, self.state, active)
 
     def no_trash(self) -> bool:
-        return not (self.root / ".echokrautts-trash").exists() and not (self.models / ".echokrautts-trash").exists()
+        return not any((base / ".echokrautts-trash").exists() for base in (self.root, self.models, self.cache))
 
 
 Usage = namedtuple("Usage", "total used free")
@@ -706,12 +708,13 @@ def test_failing_device_lookup_reports_each_root_on_its_own(tree):
     def unavailable(path):
         raise OSError(5, "I/O error", str(path))
 
-    result = tree.run("omnivoice", disk_usage=_Disk([1, 2, 3, 4]), device=unavailable)
+    result = tree.run("omnivoice", disk_usage=_Disk([1, 2, 3, 4, 5, 6]), device=unavailable)
 
     assert result["status"] == "ok"
     assert result["disk"] == [
-        {"path": str(tree.root), "free_before": 1, "free_after": 3},
-        {"path": str(tree.models), "free_before": 2, "free_after": 4},
+        {"path": str(tree.root), "free_before": 1, "free_after": 4},
+        {"path": str(tree.models), "free_before": 2, "free_after": 5},
+        {"path": str(tree.cache), "free_before": 3, "free_after": 6},
     ]
 
 
@@ -792,3 +795,195 @@ def test_uninstall_logs_one_start_and_one_result_line(tree, _quiet):
         ("info", "engine uninstall start: xtts"),
         ("info", "engine uninstall done: xtts status=ok freed_bytes=60 removed=1 left=0"),
     ]
+
+
+# ---------------------------------------------------------- response cache
+def _cache_file(root: Path, engine_id: str, size: int, name: str = "ab/abcd.pcm") -> Path:
+    path = root / engine_id / "v1-0123456789abcdef" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+def test_uninstall_removes_the_engine_cache_folder_and_keeps_the_rest(tree):
+    tree.mark("engine-f5", "engine-xtts")
+    tree.file(f"{XTTS_HUB}/blobs/b", 60)
+    _cache_file(tree.cache, "xtts", 10)
+    _cache_file(tree.cache, "xtts", 4, name="cd/cdef.pcm")
+    (tree.cache / "xtts" / "v1-fedcba9876543210").mkdir()
+    f5 = _cache_file(tree.cache, "f5", 5)
+    qwen = _cache_file(tree.cache, "qwen-1.7b", 6)
+    foreign = tree.file("notes.txt", 2, base=tree.cache)
+    foreign_dir = tree.file("xtts-backup/keep.pcm", 3, base=tree.cache)
+
+    result = tree.run("xtts")
+
+    assert result["status"] == "ok"
+    assert result["freed_bytes"] == 74
+    assert sorted((e["root"], e["path"], e["bytes"]) for e in result["removed"]) == [
+        ("cache", "xtts", 14), ("models", XTTS_HUB, 60),
+    ]
+    assert not os.path.lexists(tree.cache / "xtts")
+    assert f5.read_bytes() == b"x" * 5
+    assert qwen.read_bytes() == b"x" * 6
+    assert foreign.read_bytes() == b"x" * 2
+    assert foreign_dir.read_bytes() == b"x" * 3
+    assert tree.no_trash()
+
+
+def test_only_the_engine_cache_folder_of_exactly_that_id_goes(tree):
+    tree.mark("engine-f5", "engine-qwen-0.6b", "engine-qwen-1.7b", "deps-qwen")
+    _cache_file(tree.cache, "qwen-0.6b", 7)
+    other = _cache_file(tree.cache, "qwen-1.7b", 8)
+
+    result = tree.run("qwen-0.6b")
+
+    assert [(e["root"], e["path"], e["bytes"]) for e in result["removed"]] == [("cache", "qwen-0.6b", 7)]
+    assert other.read_bytes() == b"x" * 8
+
+
+def test_cache_root_on_another_drive_uses_its_own_trash(tree, tmp_path):
+    cache = tmp_path / "other-drive" / "tts"
+    tree.mark("engine-f5", "engine-moss")
+    tree.file("moss_tts_nano/model.safetensors", 21)
+    _cache_file(cache, "moss", 9)
+    moves: list[tuple[Path, Path]] = []
+
+    def rename(src: Path, dst: Path) -> None:
+        moves.append((src, dst))
+        os.rename(src, dst)
+
+    def device(path: Path) -> int:
+        return 2 if "other-drive" in Path(path).parts else 1
+
+    result = tree.run("moss", config=tree.config(response_cache_dir=str(cache)), rename=rename,
+                      device=device, disk_usage=_Disk([10, 20, 30, 40]))
+
+    assert result["status"] == "ok"
+    assert result["freed_bytes"] == 30
+    trash_of = {src.name: dst.parent for src, dst in moves}
+    assert trash_of == {"moss": cache / ".echokrautts-trash", "moss_tts_nano": tree.models / ".echokrautts-trash"}
+    assert result["disk"] == [
+        {"path": str(tree.root), "free_before": 10, "free_after": 30},
+        {"path": str(cache), "free_before": 20, "free_after": 40},
+    ]
+    assert not (cache / "moss").exists()
+    assert not (cache / ".echokrautts-trash").exists()
+
+
+def test_missing_cache_folder_is_no_error(tree):
+    tree.mark("engine-f5", "engine-xtts")
+    tree.file(f"{XTTS_HUB}/blobs/b", 60)
+
+    result = tree.run("xtts")
+
+    assert (result["status"], result["left"]) == ("ok", [])
+    assert _paths(result["removed"]) == [("models", XTTS_HUB)]
+    assert not tree.cache.exists()
+
+
+def test_cache_folder_that_cannot_be_moved_is_left_intact(tree):
+    tree.mark("engine-f5", "engine-xtts")
+    kept = _cache_file(tree.cache, "xtts", 10)
+
+    def rename(src: Path, dst: Path) -> None:
+        raise PermissionError(13, "in use", str(src))
+
+    result = tree.run("xtts", rename=rename)
+
+    assert result["status"] == "partial"
+    assert [(e["root"], e["path"], e["reason"], e["bytes"]) for e in result["left"]] == [
+        ("cache", "xtts", "rename_failed", 10),
+    ]
+    assert kept.read_bytes() == b"x" * 10
+
+
+def test_leftover_cache_trash_is_purged_by_the_next_uninstall(tree):
+    tree.mark("engine-f5", "engine-xtts")
+    _cache_file(tree.cache, "xtts", 10)
+
+    def stuck(path: Path) -> None:
+        if path.name.startswith("xtts-"):
+            raise PermissionError(13, "in use", str(path))
+        install_state.remove_path(path)
+
+    first = tree.run("xtts", remove=stuck)
+    assert [(e["root"], e["path"], e["reason"], e["bytes"]) for e in first["left"]] == [
+        ("cache", "xtts", "trash_pending", 10),
+    ]
+    assert tree.inventory()["trash_bytes"] == 10
+
+    again = tree.run("xtts")
+    assert again["status"] == "ok"
+    assert tree.no_trash()
+
+
+@pytest.mark.parametrize("which", ["root", "home", "wrapper", "ancestor", "models", "holds_models", "samples"])
+def test_unsafe_cache_dir_is_refused_with_nothing_touched(tree, home, which):
+    cache = {
+        "root": Path(os.path.abspath(os.sep)),
+        "home": home,
+        "wrapper": tree.root,
+        "ancestor": tree.root.parent,
+        "models": tree.models,
+        "holds_models": tree.root,
+        "samples": tree.samples,
+    }[which]
+    if which == "holds_models":
+        models = tree.root / "data" / "models"
+        models.mkdir(parents=True)
+        cache = tree.root / "data"
+        config = Config(models_dir=str(models), samples_dir=str(tree.samples), response_cache_dir=str(cache))
+    else:
+        config = tree.config(response_cache_dir=str(cache))
+    tree.mark("engine-f5", "engine-xtts")
+    weights = tree.file(f"{XTTS_HUB}/blobs/b", 60)
+    victim = None if which == "root" else _cache_file(cache, "xtts", 4)
+    stuck = None if which == "root" else tree.file("left.bin", 3, base=install_state.trash_dir(cache))
+
+    with pytest.raises(uninstall.UninstallError) as err:
+        tree.run("xtts", config=config)
+
+    assert err.value.reason == "unsafe_cache_dir"
+    assert weights.read_bytes() == b"x" * 60
+    if victim is not None:
+        assert victim.read_bytes() == b"x" * 4
+        assert stuck.read_bytes() == b"x" * 3
+    assert tree.markers() == ["engine-f5", "engine-xtts"]
+    rows = _rows(tree.inventory(config=config))
+    assert {r["problem"] for r in rows.values()} == {"unsafe_cache_dir"}
+    assert sum(r["cache_bytes"] for r in rows.values()) == 0
+    assert not any(r["removable"] for r in rows.values())
+
+
+def test_inventory_reports_cache_bytes_without_changing_removable(tree):
+    tree.mark("engine-f5", "engine-xtts")
+    tree.file(f"{XTTS_HUB}/blobs/b", 60)
+    _cache_file(tree.cache, "xtts", 10)
+    _cache_file(tree.cache, "f5", 5)
+    _cache_file(tree.cache, "moss", 3)
+    tree.file("notes.txt", 2, base=tree.cache)
+
+    rows = _rows(tree.inventory())
+
+    summary = {k: (r["model_bytes"], r["cache_bytes"], r["removable"]) for k, r in rows.items()}
+    assert summary["xtts"] == (60, 10, True)
+    assert summary["f5"] == (0, 5, False)
+    assert summary["moss"] == (0, 3, False)
+    assert summary["pocket"] == (0, 0, False)
+
+
+def test_guard_target_accepts_only_entries_below_the_cache_root(tmp_path):
+    (tmp_path / "models").mkdir()
+    cache = tmp_path / "cache" / "tts"
+    cache.mkdir(parents=True)
+
+    def guard(target: Path, shared=()):
+        return uninstall.guard_target(target, tmp_path / "models", [], list(shared), [cache], cache)
+
+    assert guard(cache / "xtts") is None
+    assert guard(cache) == "outside_models_dir"
+    assert guard(cache / ".." / "xtts") == "outside_models_dir"
+    assert guard(tmp_path / "cache" / "xtts") == "outside_models_dir"
+    assert guard(cache / "f5", shared=[cache / "f5"]) == "shared"
+    assert uninstall.guard_target(cache / "xtts", tmp_path / "models", [], [], []) == "outside_models_dir"

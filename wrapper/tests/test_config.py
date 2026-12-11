@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from src import i18n
-from src.config import Config, load_config, omnivoice_steps_reason, rocm_conv_reason
+from src.config import Config, load_config, omnivoice_steps_reason, response_cache_reason, rocm_conv_reason
 
 
 def _write_cfg(tmp_path: Path, **over) -> Path:
@@ -205,3 +205,61 @@ def test_rocm_conv_reason_names_the_bad_value_and_the_modes(mode):
     reason = rocm_conv_reason(Config(rocm_conv=mode))
     assert reason.key == "config.rocm_conv_invalid"
     assert f"'{mode}'" in str(reason) and "miopen, miopen-benchmark, native" in str(reason)
+
+
+def test_response_cache_defaults(tmp_path):
+    cfg = load_config(argv=[], config_path=tmp_path / "missing.json", env={})
+    assert cfg.response_cache_minutes == 5.0
+    assert cfg.response_cache_dir == "cache/tts"
+    assert cfg.response_cache_sweep_minutes == 10.0
+    assert cfg.response_cache_stale_days is None
+    assert not hasattr(cfg, "response_cache_max_mb")
+
+
+def test_response_cache_settings_from_env_and_cli(tmp_path):
+    env = {"F5W_RESPONSE_CACHE_MINUTES": "-1", "F5W_RESPONSE_CACHE_STALE_DAYS": "auto"}
+    argv = ["--response-cache-sweep-minutes", "2.5", "--response-cache-dir", str(tmp_path / "c")]
+    cfg = load_config(argv=argv, config_path=tmp_path / "x.json", env=env)
+    assert cfg.response_cache_minutes == -1.0
+    assert cfg.response_cache_stale_days is None
+    assert cfg.response_cache_sweep_minutes == 2.5
+    assert cfg.response_cache_path == tmp_path / "c"
+    cfg = load_config(argv=["--response-cache-stale-days", "5"], config_path=tmp_path / "x.json", env={})
+    assert cfg.response_cache_stale_days == 5.0
+
+
+def test_old_response_cache_max_mb_key_is_ignored(tmp_path):
+    cfg = load_config(argv=[], config_path=_write_cfg(tmp_path, response_cache_max_mb=64), env={})
+    assert cfg.response_cache_minutes == 5.0
+
+
+def test_relative_response_cache_dir_resolves_under_the_wrapper_root():
+    from src.config import WRAPPER_ROOT, resolve_response_cache_dir
+
+    assert resolve_response_cache_dir(Config(response_cache_dir="x/y")) == WRAPPER_ROOT / "x" / "y"
+
+
+@pytest.mark.parametrize("minutes", [0, 5, 0.5, -1])
+def test_response_cache_reason_accepts(minutes):
+    assert response_cache_reason(Config(response_cache_minutes=minutes)) is None
+    assert response_cache_reason(Config(response_cache_stale_days=0)) is None
+
+
+@pytest.mark.parametrize(
+    "over, catalog_key",
+    [
+        ({"response_cache_minutes": -2}, "config.response_cache_minutes_invalid"),
+        ({"response_cache_minutes": -0.5}, "config.response_cache_minutes_invalid"),
+        ({"response_cache_minutes": float("nan")}, "config.response_cache_minutes_invalid"),
+        ({"response_cache_minutes": float("inf")}, "config.response_cache_minutes_invalid"),
+        ({"response_cache_minutes": True}, "config.response_cache_minutes_invalid"),
+        ({"response_cache_sweep_minutes": 0}, "config.response_cache_sweep_invalid"),
+        ({"response_cache_sweep_minutes": float("nan")}, "config.response_cache_sweep_invalid"),
+        ({"response_cache_stale_days": -1}, "config.response_cache_stale_days_invalid"),
+        ({"response_cache_stale_days": float("inf")}, "config.response_cache_stale_days_invalid"),
+    ],
+)
+def test_response_cache_reason_refuses(over, catalog_key, _english):
+    reason = response_cache_reason(Config(**over))
+    assert getattr(reason, "key") == catalog_key
+    assert str(next(iter(over.values()))) in reason

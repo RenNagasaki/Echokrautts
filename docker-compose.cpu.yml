@@ -29,3 +29,6 @@ services:
     volumes:
       - ./samples:/data/samples
       - ./models:/data/models
+      # Generated speech (response cache): identical lines are served from here
+      # instead of generated again, also after the container is recreated.
+      - ./cache:/data/cache

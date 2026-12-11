@@ -4,7 +4,7 @@ Precedence: ``config.json`` < environment variables < CLI arguments.
 ENV vars are upper-cased field names prefixed with ``F5W_`` (e.g. ``F5W_PORT``).
 CLI flags are kebab-cased field names (e.g. ``--max-workers``).
 
-Paths (``samples_dir``, ``models_dir``) are resolved relative to the wrapper
+Paths (``samples_dir``, ``models_dir``, ``response_cache_dir``) are resolved relative to the wrapper
 root (the directory that contains ``config.json``) unless given as absolute.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -288,15 +289,21 @@ class Config:
     # Response cache (src/response_cache.py): an identical /tts request (text,
     # language, voice, ref text, speed, nfe_step) within this many minutes gets
     # the SAME PCM instead of a new generation — also while the first run is
-    # still going (a second client joins it). 0 = off (no sharing either).
-    # Process-level options (engine, pocket_*, qwen_*, …) are not part of the
-    # key: they are fixed per process and the cache lives in its memory.
+    # still going (a second client joins it). 0 = off (no sharing either),
+    # > 0 = minutes, -1 = keep forever. Finished clips are files under
+    # response_cache_dir and survive a restart. Process options that change the
+    # sound (engine, pocket_*, qwen_*, …) select the folder, not the entry name:
+    # response_cache.OPERATIONAL_FIELDS lists the few that do not.
     # A request with "no_cache": true always generates anew (and replaces the
     # entry); the plugin sends it when the user explicitly (re)generates a clip.
     response_cache_minutes: float = 5.0
-    # Upper bound for finished entries in memory, least recently used out.
-    # 24 kHz s16 mono is ~2.8 MB per minute of audio.
-    response_cache_max_mb: float = 128.0
+    # Cache root; resolved like models_dir. Deleting it by hand is always safe.
+    response_cache_dir: str = "cache/tts"
+    # How often expired entries are deleted from disk (also once at startup).
+    response_cache_sweep_minutes: float = 10.0
+    # With -1: days a folder of OLD settings survives once unused. None = auto:
+    # 30 when the local plugin started us (parent_pid set), else never (0).
+    response_cache_stale_days: Optional[float] = None
     # --- Qwen3-TTS (faster-qwen3-tts, CUDA graphs; plan qwen3-und-lazy-install.md)
     # Engine id -> HuggingFace repo. Two engines, one backend: the ids are what
     # the plugin stores (`--tts-backend qwen-0.6b` / `qwen-1.7b`).
@@ -403,6 +410,10 @@ class Config:
         return self._resolve(self.models_dir)
 
     @property
+    def response_cache_path(self) -> Path:
+        return resolve_response_cache_dir(self)
+
+    @property
     def custom_model_path(self) -> Path:
         """Directory a user-installed custom model lives in (may not exist)."""
         return self.models_path / CUSTOM_MODEL_DIRNAME
@@ -419,6 +430,11 @@ class Config:
             e = e.lower()
             out.add(e if e.startswith(".") else f".{e}")
         return out
+
+
+def resolve_response_cache_dir(config: Config) -> Path:
+    """The cache root of ``config`` (tests redirect the property, not this)."""
+    return config._resolve(config.response_cache_dir)
 
 
 _BOOL_TRUE = {"1", "true", "yes", "on"}
@@ -457,9 +473,12 @@ def _coerce(name: str, raw: Any, current: Any) -> Any:
             return raw
     if name in (
         "vram_reserve_gb", "per_job_gb", "inline_ref_max_seconds", "qwen_temperature",
-        "response_cache_minutes", "response_cache_max_mb",
+        "response_cache_minutes", "response_cache_sweep_minutes",
     ):
         return float(raw)
+    if name == "response_cache_stale_days":
+        value = response_cache_stale_days_setting(raw)
+        return None if value is None else float(value)
     if name in (
         "asr_for_missing_ref_text",
         "xtts_fp16",
@@ -499,6 +518,36 @@ def omnivoice_steps_reason(config: Config) -> Optional[str]:
     return i18n.t(
         "config.omnivoice_steps_invalid", value=value, min=OMNIVOICE_STEPS_MIN, max=OMNIVOICE_STEPS_MAX
     )
+
+
+def _number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def response_cache_stale_days_setting(value: Any) -> Any:
+    """``response_cache_stale_days`` with every spelling of auto mapped to None."""
+    if value is None or (isinstance(value, str) and value.strip().lower() in ("", "null", "auto")):
+        return None
+    return value
+
+
+def response_cache_reason(config: Config) -> Optional[str]:
+    """Why the response cache settings are unusable, localized; None when valid."""
+    from . import i18n
+
+    minutes = _number(config.response_cache_minutes)
+    if minutes is None or (minutes < 0 and minutes != -1):
+        return i18n.t("config.response_cache_minutes_invalid", value=config.response_cache_minutes)
+    sweep = _number(config.response_cache_sweep_minutes)
+    if sweep is None or sweep <= 0:
+        return i18n.t("config.response_cache_sweep_invalid", value=config.response_cache_sweep_minutes)
+    stale = response_cache_stale_days_setting(config.response_cache_stale_days)
+    if stale is not None and ((value := _number(stale)) is None or value < 0):
+        return i18n.t("config.response_cache_stale_days_invalid", value=stale)
+    return None
 
 
 ROCM_CONV_MODES = ("miopen", "miopen-benchmark", "native")

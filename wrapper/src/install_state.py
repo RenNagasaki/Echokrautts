@@ -165,13 +165,46 @@ def models_dir_problem(models_path: Path, wrapper_root: Path) -> str | None:
     return None
 
 
+def cache_dir_problem(cache_path: Path, models_path: Path, samples_path: Path, wrapper_root: Path) -> str | None:
+    """Why deleting an engine folder below the response cache root ``cache_path``
+    would be unsafe; None when it is safe.
+
+    The cache root is a user setting that may point anywhere, so it gets the
+    models folder's checks plus: it must not hold the models or samples folder.
+    """
+    cache = norm(cache_path)
+    root = norm(wrapper_root)
+    if os.path.dirname(cache) == cache:
+        return f"response cache folder {cache_path} is a filesystem root"
+    if cache == norm(Path.home()):
+        return f"response cache folder {cache_path} is the home folder"
+    if cache == root:
+        return f"response cache folder {cache_path} is the wrapper folder"
+    if inside(root, cache):
+        return f"response cache folder {cache_path} contains the wrapper folder"
+    for name, path in (("models", models_path), ("samples", samples_path)):
+        other = norm(path)
+        if cache == other:
+            return f"response cache folder {cache_path} is the {name} folder"
+        if inside(other, cache):
+            return f"response cache folder {cache_path} contains the {name} folder"
+    return None
+
+
+def config_cache_dir_problem(config, wrapper_root: Path) -> str | None:
+    """:func:`cache_dir_problem` for the folders of ``config``."""
+    return cache_dir_problem(config.response_cache_path, config.models_path, config.samples_path, wrapper_root)
+
+
 # --------------------------------------------------------------------- trash
-def trash_roots(models_path: Path, wrapper_root: Path) -> list[Path]:
+def trash_roots(config, wrapper_root: Path) -> list[Path]:
     """Folders whose trash may be purged: the wrapper root always, the models
-    folder only when :func:`models_dir_problem` finds it safe."""
+    folder and the response cache root each only when found safe."""
     roots = [Path(wrapper_root)]
-    if models_dir_problem(models_path, wrapper_root) is None:
-        roots.append(Path(models_path))
+    if models_dir_problem(config.models_path, wrapper_root) is None:
+        roots.append(Path(config.models_path))
+    if config_cache_dir_problem(config, wrapper_root) is None:
+        roots.append(Path(config.response_cache_path))
     return roots
 
 
