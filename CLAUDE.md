@@ -215,18 +215,19 @@ Nutzer nicht auswählbar, egal wie fertig sie im Wrapper ist.
   committbar** (globale Regel seit 2026-07-19 umgekehrt, Ausnahme sind nur Repos unter `Restricted/`);
   gitignored bleibt `.claude/` (Worklog + verify.ps1).
 - **Remotes:** `origin` = GitLab (private GitLab, project `echotools/echokrautts`, primary).
-  GitHub (`RenNagasaki/Echokrautts`) is a read-only snapshot mirror (CI, since 2026-11-23). Default branch `main`.
+  GitHub (`RenNagasaki/Echokrautts`) is a read-only full-history mirror (CI, since 2026-12-18). Default branch `main`.
 
 ## CI (`.gitlab-ci.yml`)
 - **Not the C# Dalamud pipeline** — no SonarQube/.NET here. Two stages:
   - `test` (every branch): `python:3.12-slim`, installs only dev deps (`pytest pytest-asyncio
     httpx fastapi numpy`) — NOT `pip install .[dev]` (that pulls f5-tts→torch, which tests mock),
     then `cd wrapper && python -m pytest -q`.
-  - `privacy-gate` (`tree` mode) → `mirror-to-github` (`main` + tags): orphan snapshot commit of the
-    pipeline tree, force-pushed to `main` of hardcoded `RenNagasaki/Echokrautts`; tag pipelines repoint
-    the tag at the snapshot (non-force). **Never `--mirror`** (deletes GitHub-only release tags).
-- CI/CD vars needed: `GITHUB_USER` (PAT owner / auth identity, ≠ repo owner) + `GITHUB_PAT`.
-- **Snapshot mirror since 2026-11-23** (like Echokraut; before: full history, which the privacy gate
-  blocked). Old tags `0.0.0.1`–`0.0.0.5` and other old refs on GitHub still point at the full history;
-  removing them is a manual step. The release-triggered Docker build works either way (the workflow
-  file travels in the tree, tags get repointed).
+  - `privacy-gate` (history mode) → `mirror-to-github` (`main` + tags), both from the shared templates of
+    `private/claude` (rules/github-mirror.md there); target repo = `repository` of `.github/about.json`.
+    `main` is pushed fast-forward only, tags without force; a tag already on GitHub is never moved.
+- CI/CD vars needed: `GITHUB_USER` (PAT owner / auth identity, ≠ repo owner) + `GITHUB_PAT` (group level).
+- **Full-history mirror since 2026-12-18.** The history was rewritten with `privacy-history-clean.js`
+  (all SHAs changed, old commit IDs in notes and session logs no longer resolve). GitLab now also holds the
+  old tags `0.0.0.1`–`0.0.1.9`; GitHub's old tags were repointed at the rewritten commits (only `CLAUDE.md`
+  differs from the old GitHub trees, release assets unchanged). GitHub tags `0.0.2.0`–`0.0.3.2` stay on
+  their old snapshot commits (never moved). Between 2026-11-23 and 2026-12-18 it was a snapshot mirror.
